@@ -1,0 +1,28 @@
+<!doctype html><meta charset="utf-8"><title>frames</title>
+<style>html,body{margin:0;background:#222;color:#ff0;font:12px monospace}#g{display:flex;flex-wrap:wrap;gap:4px}#g div{position:relative}#g img{display:block;height:var(--h,300px)}#g span{position:absolute;left:2px;top:2px;background:#000a;padding:0 3px}</style>
+<div id="g"></div><video id="v" muted playsinline preload="auto" crossorigin="anonymous" style="display:none"></video>
+<script>
+/* 抽帧辅助页：?f=文件名&a=起始秒&b=结束秒&n=帧数 —— 逐帧绘制到 canvas 拼成缩略图墙，供分析视频画面 */
+const q = new URLSearchParams(location.search); document.documentElement.style.setProperty('--h', (q.get('h') || 300) + 'px'); const v = document.getElementById('v'), g = document.getElementById('g');
+v.src = '../videos/' + encodeURIComponent(q.get('f'));
+const n = parseInt(q.get('n') || '12');
+let ts = [], i = 0;
+function cap() {
+  const c = document.createElement('canvas'), h = parseInt(q.get('h') || '300'), w = Math.round(v.videoWidth / v.videoHeight * h);
+  c.width = w; c.height = h; c.getContext('2d').drawImage(v, 0, 0, w, h);
+  const d = document.createElement('div'), im = new Image(); im.src = c.toDataURL('image/jpeg', 0.8);
+  d.appendChild(im); const s = document.createElement('span'); s.textContent = v.currentTime.toFixed(0) + 's'; d.appendChild(s); g.appendChild(d);
+}
+/* 以 4 倍速静音播放，每到一个采样时刻抓一帧（避免稀疏关键帧导致 seek 失准） */
+v.addEventListener('loadedmetadata', function () {
+  const a = parseFloat(q.get('a') || '0'), b = Math.min(v.duration, parseFloat(q.get('b') || v.duration));
+  for (let k = 0; k < n; k++) ts.push(a + (b - a) * (k + 0.5) / n);
+  v.currentTime = a; v.playbackRate = parseFloat(q.get('r') || '4');
+  v.play();
+  (function tick() {
+    if (i < ts.length && v.currentTime >= ts[i]) { cap(); i++; }
+    if (i >= ts.length || v.ended) { v.pause(); document.title = 'ready ' + v.duration.toFixed(1); return; }
+    requestAnimationFrame(tick);
+  })();
+});
+</script>

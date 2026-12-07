@@ -1,0 +1,794 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<!--
+  长征 · 沉浸式三维交互课件 —— 源码包入口（整个目录可任意复制 / 移动，路径均为相对路径）
+  ---------------------------------------------------------------------------
+  改代码主要看这两个文件：
+    src/app.js   全部逻辑：史实数据 / 相机与缩放 / 真实 DEM 地形 / 城市军事沙盘
+                 / 敌我军进军动态 / 章节课件 / UI 渲染 / 页面缩放（可访问性优先，不再反向压缩 HUD）
+    index.html   页面结构 + 全部 CSS：历史风格、右侧与底部浮层尺寸锁定
+  数据与依赖（运行时完全离线，一般无需改动）：
+    data/china.js  合规省级边界（含台湾省 / 港澳 / 南海诸岛 / 九段线）
+    data/china.json 同上原始 GeoJSON
+    data/dem.js     真实高程网格，由 tools/gen_dem.py 离线生成
+    lib/            Three.js r128 + OrbitControls（本地，不走 CDN）
+  本地预览：  python3 serve.py        → http://127.0.0.1:8735/  （serve.py 默认可改 PORT；本机常用 8735）
+  改完代码后重新生成可双击分享的单文件成品：
+    python3 tools/build_single.py
+---------------------------------------------------------------------------
+-->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>长征 · 沉浸式三维交互课件（1934—1935 · 中央红军）</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%23a3271b'/%3E%3Cpath d='M32 9 38 25 55 25 41 35 46 52 32 42 18 52 23 35 9 25 26 25Z' fill='%23f2d38a'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --ink: #3a2c1c;
+    --ink2: #6d5940;
+    --paper: rgba(244, 233, 208, 0.95);
+    --paper-line: #c3ac80;
+    --accent: #a3271b;
+    --gold: #96762f;
+    --dark: #2b2116;
+    --deep: #3f4a56;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  /* 系统捏合缩放留给浏览器；地图区单独 touch-action:none 接管双指缩相机 */
+  html, body { width: 100%; height: 100%; overflow: hidden; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; overscroll-behavior: none; }
+  body {
+    font-family: "Songti SC", "STSong", "SimSun", "Noto Serif SC", serif;
+    color: var(--ink); background: #e6dcc2;
+  }
+  /* touch-action:none 让捏合/双指手势交给地图相机，而不是缩放整个页面 */
+  #stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
+  #stage:active { cursor: grabbing; }
+
+  /* 旧纸颗粒与暗角 */
+  /* 性能优化：去掉全屏 mix-blend-mode 合成，改用普通半透明叠加 */
+  #grain {
+    position: fixed; inset: 0; pointer-events: none; z-index: 4;
+    opacity: 0.09;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.78' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E");
+  }
+  #vignette {
+    position: fixed; inset: 0; pointer-events: none; z-index: 3;
+    background: radial-gradient(ellipse at 50% 44%, rgba(0,0,0,0) 46%, rgba(74,50,24,0.20) 100%);
+  }
+  #hud { position: fixed; inset: 0; pointer-events: none; z-index: 5; }
+  #hud > * { pointer-events: auto; }
+
+  /* ---- 标题与印章 ---- */
+  #titleBox {
+    position: absolute; top: 16px; left: 24px; pointer-events: none;
+    padding: 10px 16px 11px; border-radius: 2px;
+    background: linear-gradient(180deg, rgba(247,238,216,0.94), rgba(238,225,196,0.86));
+    border: 1px solid rgba(189,164,118,0.9);
+    box-shadow: inset 0 0 0 1px rgba(255,251,234,0.72), 3px 4px 14px rgba(60,40,20,0.18);
+  }
+  .title-line { display: flex; align-items: center; gap: 16px; }
+  #titleBox h1 {
+    font-family: "STKaiti", "Kaiti SC", "Songti SC", "STSong", serif;
+    font-size: 30px; letter-spacing: 6px; color: #332414; font-weight: 700;
+    text-shadow: 0 1px 0 rgba(255,248,225,0.7);
+  }
+  #titleBox h1 b { color: var(--accent); }
+  #seal {
+    width: 42px; height: 42px; flex: none;
+    background: var(--accent); border: 2px solid #7d1c14; color: #f7e9cd;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    font-size: 10px; letter-spacing: 1px; line-height: 1.35; text-align: center;
+    transform: rotate(-5deg); box-shadow: 2px 2px 0 rgba(90,26,14,0.28);
+  }
+  #seal span:first-child { font-size: 14px; letter-spacing: 3px; }
+  .title-rule {
+    width: 268px; height: 6px; margin: 8px 0 6px;
+    border-top: 2px solid var(--accent); border-bottom: 1px solid var(--gold);
+  }
+  #titleBox .sub { font-size: 12.5px; color: var(--ink2); letter-spacing: 2px; }
+  #titleBox .hint { margin-top: 4px; font-size: 11px; color: #8d7957; letter-spacing: 1px; }
+
+  /* ---- 顶部控制 ---- */
+  #ctrl { position: absolute; top: 18px; right: 20px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+  #routeChips { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    background: var(--paper); border: 1px solid var(--paper-line);
+    border-radius: 2px; padding: 4px 11px; font-size: 12.5px; cursor: pointer;
+    box-shadow: 2px 2px 0 rgba(112,86,48,0.18); user-select: none; letter-spacing: 1px;
+  }
+  .chip input { display: none; }
+  .chip .dot { width: 8px; height: 8px; flex: none; transform: rotate(45deg); }
+  .chip:not(:has(input:checked)) { opacity: 0.42; }
+  .chip:hover { border-color: #9c814c; }
+  .btn {
+    background: var(--paper); border: 1px solid var(--paper-line); color: var(--ink);
+    border-radius: 2px; padding: 5px 15px; font-size: 13px; cursor: pointer;
+    font-family: inherit; letter-spacing: 1px;
+    box-shadow: 2px 2px 0 rgba(112,86,48,0.18);
+  }
+  .btn:hover { border-color: #9c814c; background: #fbf1d8; }
+  .btn.primary { background: var(--accent); border-color: #7d1c14; color: #f8ecd2; }
+  .btn.primary:hover { background: #b93527; }
+  .btn.toggle {
+    background: var(--paper); border-color: var(--paper-line); color: var(--ink2);
+    font-size: 12px; padding: 5px 12px; letter-spacing: 0.5px;
+  }
+  .btn.toggle.on { border-color: #9c814c; color: var(--ink); box-shadow: inset 0 0 0 1px rgba(150,118,66,0.28); }
+  .btn.toggle:hover { border-color: #9c814c; background: #fbf1d8; }
+  .btn:focus-visible, .chip:focus-within, .geo-node:focus-visible, .g-close:focus-visible,
+  #zoomCtl button:focus-visible, .g-nav button:focus-visible, .p-nav button:focus-visible,
+  #btnMenu:focus-visible, #geoPrev:focus-visible, #geoNext:focus-visible, #drawerHandle:focus-visible {
+    outline: 2px solid #a3271b; outline-offset: 2px;
+  }
+  #btnMenu { display: none; }
+  #ctrl.menu-open { z-index: 12; }
+  /* 显式地图缩放控件：只缩放三维相机，界面浮层保持固定尺寸 */
+  #zoomCtl {
+    display: inline-flex; align-items: center; flex: none; border-radius: 2px;
+    background: var(--paper); border: 1px solid var(--paper-line);
+    box-shadow: 2px 2px 0 rgba(112,86,48,0.18); overflow: hidden;
+  }
+  #zoomCtl button {
+    width: 30px; height: 28px; border: none; border-right: 1px solid var(--paper-line);
+    background: transparent; color: var(--ink); font-size: 17px; line-height: 1;
+    cursor: pointer; font-family: inherit;
+  }
+  #zoomCtl button:hover { background: #eadcbc; color: var(--accent); }
+  #zoomCtl button:active { background: #d8c39b; }
+  #zoomCtl span { font-size: 10.5px; color: var(--ink2); padding: 0 8px 0 5px; letter-spacing: 1px; white-space: nowrap; }
+
+  /* ---- 图例 ---- */
+  #legend {
+    position: absolute; left: 22px; bottom: 96px;
+    background: var(--paper); border: 1px solid var(--paper-line);
+    border-radius: 2px; padding: 10px 14px; max-width: 278px;
+    box-shadow: inset 0 0 0 1px #ead9b2, 0 0 0 3px rgba(150,118,66,0.14), 4px 6px 18px rgba(60,40,20,0.22);
+    font-size: 12px; color: var(--ink2);
+  }
+  #legend h3 {
+    font-size: 13px; letter-spacing: 5px; color: var(--accent); margin-bottom: 7px;
+    border-bottom: 2px solid var(--gold); padding-bottom: 6px;
+    cursor: pointer; user-select: none; display: flex; justify-content: space-between; align-items: center;
+  }
+  #legend h3::after { content: "收起 ▾"; font-size: 10.5px; letter-spacing: 1px; color: var(--ink2); font-weight: 400; }
+  #legend { overflow-y: auto; scrollbar-width: thin; transition: max-height .3s ease; }
+  #legend.collapsed { overflow: hidden; }
+  #legend.collapsed h3 { margin-bottom: 0; border-bottom: none; padding-bottom: 0; }
+  #legend.collapsed h3::after { content: "展开 ▸"; }
+  #legend.collapsed #legendBody, #legend.collapsed #elevLegend { display: none; }
+  .lgw { display: inline-flex; align-items: center; gap: 2px; flex: none; width: 34px; }
+  .lgw i { display: block; background: var(--deep); border-radius: 1px; }
+  .lgw.red i { background: #b3261b; }
+  .lgw.blue i { background: #2f6fb0; box-shadow: 0 0 4px #9fe3ff; }
+  .lgdef.blue { filter: hue-rotate(185deg) saturate(2.2) brightness(1.6); }
+  .lgdef { display: inline-block; width: 26px; height: 9px; flex: none;
+    background: linear-gradient(#6b2e14,#6b2e14) 0 6px / 100% 3px no-repeat,
+                repeating-linear-gradient(90deg, transparent 0 2px, #6b2e14 2px 6px, transparent 6px 8px) 0 0 / 100% 6px no-repeat; }
+  .lg-group { font-size: 11px; letter-spacing: 2px; color: var(--ink); margin: 8px 0 3px; border-bottom: 1px dashed var(--paper-line); padding-bottom: 3px; }
+  .lgrow { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
+  .lgdot { width: 9px; height: 9px; flex: none; transform: rotate(45deg); }
+  .lgsq { width: 9px; height: 9px; flex: none; background: var(--deep); }
+  .lgline { display: inline-block; width: 22px; height: 0; border-top: 3px solid #b08a1e; flex: none; }
+  .lgdash { display: inline-block; width: 22px; height: 0; border-top: 2px dashed var(--deep); flex: none; }
+  .lgblock { display: inline-block; width: 22px; height: 0; border-top: 2px dashed #7a5a32; flex: none; }
+  .lgarrow { width: 22px; text-align: center; flex: none; color: var(--deep); font-size: 13px; }
+  /* 海拔分层设色 */
+  #elevLegend { margin-top: 9px; padding-top: 8px; border-top: 2px solid var(--gold); transition: opacity .3s; }
+  .elev-title { font-size: 11px; letter-spacing: 2px; color: var(--ink); margin-bottom: 5px; }
+  #elevBar {
+    height: 9px; border: 1px solid rgba(90,70,40,0.25);
+    background: linear-gradient(90deg,
+      #80a06c 0%, #a6bb7a 7%, #c9c485 16%, #cfb27a 28%,
+      #b49167 43%, #977e68 58%, #a8a094 72%, #e3e1d9 88%, #f7f7f3 100%);
+  }
+  .elev-scale { display: flex; justify-content: space-between; font-size: 10px; color: #8d7957; margin-top: 3px; }
+  .elev-note { font-size: 10.5px; color: #8d7957; margin-top: 5px; line-height: 1.5; }
+
+  /* ---- 底部课件控制台（章节 + 地理位置节点） ---- */
+  /* 界面浮层一律使用固定像素：不使用 vw/vh/百分比，也不被地图缩放改写。
+     页面载入时由 app.js 的 lockUiSize() 再写入一次内联 px 快照，此后恒定不变。 */
+  #dock {
+    position: absolute; left: 50%; transform: translateX(-50%); bottom: 18px;
+    display: flex; flex-direction: column; align-items: stretch;
+    width: 780px;
+    background: var(--paper); border: 1px solid var(--paper-line);
+    border-top: 3px solid var(--accent); border-radius: 2px; overflow: hidden;
+    box-shadow: inset 0 0 0 1px #ead9b2, 0 0 0 3px rgba(150,118,66,0.14), 0 10px 30px rgba(60,40,20,0.26);
+  }
+  #timeline { padding: 8px 16px 9px; }
+  /* 地理位置节点：沿长征路线顺序；条可横滑，两端渐隐 + 箭头提示 */
+  #geoWrap { position: relative; display: flex; align-items: stretch; }
+  #geoBar { display: flex; align-items: stretch; height: 50px; overflow-x: auto; scrollbar-width: thin; scroll-behavior: smooth; touch-action: pan-x; flex: 1; min-width: 0; }
+  #geoBar::-webkit-scrollbar { height: 4px; }
+  #geoBar::-webkit-scrollbar-thumb { background: #c9b48a; border-radius: 2px; }
+  #geoWrap::before, #geoWrap::after {
+    content: ""; position: absolute; top: 0; bottom: 4px; width: 28px; z-index: 2; pointer-events: none;
+  }
+  #geoWrap::before { left: 28px; background: linear-gradient(90deg, rgba(244,233,208,0.95), transparent); }
+  #geoWrap::after { right: 28px; background: linear-gradient(270deg, rgba(244,233,208,0.95), transparent); }
+  #geoPrev, #geoNext {
+    flex: none; width: 28px; border: none; background: transparent; color: var(--accent);
+    font-size: 20px; cursor: pointer; font-family: inherit; line-height: 1;
+  }
+  #geoPrev:hover, #geoNext:hover { background: rgba(163,39,27,0.08); }
+  #geoWrap.fade-left::before { opacity: 0; }
+  #geoWrap.fade-right::after { opacity: 0; }
+  .geo-node {
+    position: relative; flex: 1 0 60px; min-width: 60px;
+    display: flex; flex-direction: column; align-items: center; gap: 3px;
+    border: none; background: none; cursor: pointer; padding: 3px 2px 0;
+    font-family: inherit; color: var(--ink2);
+  }
+  .geo-node::before {
+    content: ""; position: absolute; top: 8px; left: 0; right: 0; height: 2px;
+    background: linear-gradient(90deg, transparent, var(--paper-line) 18%, var(--paper-line) 82%, transparent);
+  }
+  .geo-dot {
+    position: relative; z-index: 1; width: 9px; height: 9px;
+    background: #e6d5ae; border: 2px solid #a8905f; transform: rotate(45deg);
+    transition: transform .16s, background .16s;
+  }
+  .geo-name { font-size: 11.5px; letter-spacing: 1px; white-space: nowrap; }
+  .geo-date { font-size: 9.5px; color: #9a8665; letter-spacing: 0.5px; }
+  .geo-node:hover .geo-dot { background: var(--accent); border-color: #7d1c14; transform: rotate(45deg) scale(1.25); }
+  .geo-node.seen .geo-dot { background: #b08a3c; }
+  .geo-node.on .geo-dot {
+    width: 12px; height: 12px; background: var(--accent); border-color: #7d1c14;
+    box-shadow: 0 0 0 3px rgba(163,39,27,0.20);
+  }
+  .geo-node.on .geo-name { color: var(--accent); font-weight: 700; }
+  #tlMeta { display: flex; justify-content: space-between; align-items: center; margin-top: 7px; padding-top: 6px; border-top: 1px dashed var(--paper-line); font-size: 11px; color: var(--ink2); letter-spacing: 1px; }
+  #tlDate { font-size: 14px; font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; letter-spacing: 2px; }
+
+  /* ---- 课件章节（控制台上半部） ---- */
+  #guideCard {
+    flex: none; position: relative; height: auto; overflow: hidden;
+    display: flex; flex-direction: column;
+    background: linear-gradient(180deg, #2f2418, #241a10); color: #efe2c4;
+    padding: 12px 14px 11px; border: 1px solid #6b552f; border-bottom: 2px solid var(--gold);
+    border-radius: 2px; box-shadow: 3px 4px 14px rgba(40,26,12,0.3);
+  }
+  #guideCard::before { content: ""; position: absolute; inset: 4px; border: 1px solid rgba(190,155,90,0.24); pointer-events: none; }
+  #guideCard.hide { display: none; }
+  .g-progress { flex: none; font-size: 10.5px; letter-spacing: 1px; color: #c2a162; margin-bottom: 4px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 3px; position: relative; }
+  .g-progress .g-place { color: #8f7b55; letter-spacing: 0.5px; }
+  .g-title {
+    flex: none; font-family: "STKaiti", "Kaiti SC", "Songti SC", "STSong", serif;
+    font-size: 18px; letter-spacing: 3px; color: #e9c877; margin-bottom: 5px; position: relative;
+  }
+  .g-text {
+    flex: none;
+    font-size: 14px; line-height: 1.7; color: #ded1b2; position: relative;
+  }
+  .g-progress { padding-right: 36px; }
+  .g-close {
+    position: absolute; top: 10px; right: 10px; z-index: 3;
+    width: 28px; height: 28px; padding: 0; line-height: 26px;
+    border: 1px solid rgba(200,170,110,0.35); background: rgba(0,0,0,0.18);
+    color: #c9a35a; border-radius: 2px; font-size: 14px; cursor: pointer; font-family: inherit;
+  }
+  .g-close:hover { background: rgba(233,200,119,0.16); color: #e9c877; }
+  .g-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; position: relative; }
+  .g-actions .btn { font-size: 12.5px; letter-spacing: 1px; padding: 6px 12px; }
+  .g-actions .btn.primary { box-shadow: none; }
+  .g-nav { display: flex; gap: 8px; flex: 1; min-width: 160px; }
+  .g-nav .btn { flex: 1; }
+  .g-nav .btn:disabled { opacity: 0.38; cursor: not-allowed; }
+  .g-exit-confirm {
+    position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; justify-content: center;
+    gap: 10px; padding: 14px; background: rgba(28,20,12,0.96); border: 1px solid rgba(201,163,90,0.35);
+  }
+  .g-exit-confirm p { font-size: 14px; color: #f0e1bd; line-height: 1.5; }
+  .g-exit-confirm .row { display: flex; flex-wrap: wrap; gap: 8px; }
+  .g-exit-confirm .btn { font-size: 12.5px; letter-spacing: 1px; padding: 6px 12px; box-shadow: none; }
+
+  /* ---- 信息面板 ---- */
+  /* 桌面右侧栏；窄屏改为底部抽屉（见 @media） */
+  #sideCol {
+    position: absolute; top: 76px; right: 20px;
+    width: 268px; height: auto; max-height: calc(100% - 96px); display: flex; flex-direction: column; gap: 10px;
+    pointer-events: none;
+  }
+  #sideCol > * { pointer-events: auto; }
+  #panel {
+    position: relative; flex: 0 1 auto; min-height: 0; height: auto; width: 100%; touch-action: pan-y;
+    background: var(--paper); border: 1px solid var(--paper-line); border-radius: 2px;
+    box-shadow: inset 0 0 0 1px #ead9b2, 0 0 0 3px rgba(150,118,66,0.14), 5px 8px 22px rgba(60,40,20,0.24);
+    overflow-y: auto; padding: 13px 13px 12px;
+    transform: translateX(24px); opacity: 0; visibility: hidden;
+    transition: transform .35s ease, opacity .35s ease, visibility .35s;
+    scrollbar-width: thin;
+  }
+  #panel::-webkit-scrollbar { width: 6px; }
+  #panel::-webkit-scrollbar-thumb { background: #c9b48a; }
+  #panel.open { transform: none; opacity: 1; visibility: visible; }
+  .p-head { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 8px; border-bottom: 2px solid var(--accent); padding-bottom: 8px; }
+  .p-title { font-family: "STKaiti", "Kaiti SC", "Songti SC", serif; font-size: 21px; font-weight: 700; letter-spacing: 2px; }
+  .p-sub { font-size: 11px; color: var(--ink2); margin-top: 3px; letter-spacing: 0.5px; }
+  #closePanel { border: 1px solid var(--paper-line); background: #eadcbc; color: var(--ink2); width: 26px; height: 26px; border-radius: 2px; cursor: pointer; font-size: 13px; line-height: 1; }
+  #closePanel:hover { background: #ddc99f; color: var(--ink); }
+  .p-sec { margin-top: 11px; }
+  .p-sec h4 { font-size: 11.5px; color: var(--accent); letter-spacing: 3px; border-bottom: 1px solid var(--paper-line); padding-bottom: 5px; margin-bottom: 7px; }
+  .p-subhead { font-size: 10.5px; letter-spacing: 1.5px; color: var(--ink2); margin: 8px 0 5px; display: flex; align-items: center; gap: 6px; }
+  .p-subhead::before { content: ""; width: 7px; height: 7px; transform: rotate(45deg); background: var(--accent); }
+  .p-subhead.enemy::before { background: var(--deep); }
+  .p-route { display: flex; align-items: center; gap: 6px; font-size: 12px; margin: 5px 0; }
+  .p-route .dot { width: 9px; height: 9px; flex: none; transform: rotate(45deg); }
+  .tl { border-left: 2px solid #ddc9a0; padding-left: 12px; }
+  .tl-item { position: relative; margin: 9px 0; }
+  .tl-item::before {
+    content: ""; position: absolute; left: -18px; top: 5px;
+    width: 8px; height: 8px; transform: rotate(45deg); background: var(--accent);
+    border: 2px solid var(--paper); box-shadow: 0 0 0 1px var(--accent);
+  }
+  .tl-date { font-size: 11.5px; color: var(--accent); font-weight: 700; letter-spacing: 0.5px; }
+  .tl-text { font-size: 12px; line-height: 1.6; margin-top: 2px; color: #403525; }
+  .force {
+    background: #efe4c9; border: 1px solid #d8c49c; border-radius: 2px;
+    padding: 7px 9px; margin: 6px 0; font-size: 12px;
+  }
+  .force-head { display: flex; align-items: center; gap: 7px; margin-bottom: 5px; }
+  .fdot { width: 10px; height: 10px; flex: none; transform: rotate(45deg); }
+  .frow { display: flex; gap: 7px; margin: 3px 0; color: #403525; line-height: 1.55; }
+  .frow i {
+    font-style: normal; flex: none; font-size: 11px; color: #f7ecd2; background: #9b865e;
+    border-radius: 2px; padding: 0 5px; height: 17px; line-height: 17px; margin-top: 2px;
+  }
+  .p-ps {
+    margin-top: 8px; font-size: 12px; line-height: 1.65; color: #4a3b27;
+    background: linear-gradient(90deg, #f4e9cd, #efe4c9); border-left: 3px solid var(--accent);
+    padding: 7px 9px; border-radius: 0;
+  }
+  .p-nav { display: flex; justify-content: space-between; gap: 7px; margin-top: 12px; }
+  .p-nav button { flex: 1; border: 1px solid var(--paper-line); background: #f7edd4; color: var(--ink); border-radius: 2px; padding: 7px 3px; font-size: 11.5px; cursor: pointer; font-family: inherit; }
+  .p-nav button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+  .p-nav button:disabled { opacity: 0.4; cursor: default; }
+
+  /* ---- 城市剧情场景插画（内嵌 SVG 版画） ---- */
+  .p-scene {
+    position: relative; margin: -13px -13px 12px; overflow: hidden;
+    border-bottom: 2px solid var(--accent); background: #241a10;
+    box-shadow: inset 0 0 0 1px rgba(230,211,166,0.25);
+  }
+  .p-scene svg { display: block; width: 100%; height: 106px; }
+  .p-scene-tag {
+    position: absolute; top: 8px; right: 9px; z-index: 2;
+    font-family: "STKaiti", "Kaiti SC", "Songti SC", serif; font-size: 11px; letter-spacing: 2px;
+    color: #f3dfb6; background: rgba(140,32,24,0.92); border: 1px solid #d8a25c;
+    padding: 3px 7px; border-radius: 1px; box-shadow: 0 1px 4px rgba(0,0,0,0.4);
+  }
+  .p-scene-cap {
+    position: relative; z-index: 2; padding: 7px 10px 9px;
+    color: #eee0c2; font-size: 10.5px; line-height: 1.6;
+    background: linear-gradient(180deg, #302214, #241a10);
+    border-top: 1px solid rgba(214,174,102,0.35);
+  }
+  .p-scene-cap b {
+    display: block; font-family: "STKaiti", "Kaiti SC", "Songti SC", serif;
+    font-size: 14px; letter-spacing: 2px; color: #f4d99a; margin-bottom: 3px; font-weight: 600;
+  }
+  .p-scene-date { display: block; margin-top: 5px; font-size: 10px; color: #c9b183; letter-spacing: 0.5px; }
+
+  /* 情景再现 · 视频入口与播放浮层 */
+  .p-scene-video { position: absolute; top: 8px; left: 9px; z-index: 3; }
+  .p-play {
+    display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
+    font-family: "STKaiti", "Kaiti SC", "Songti SC", serif; font-size: 11.5px; letter-spacing: 1.5px;
+    color: #2b1a0c; background: linear-gradient(180deg, #f4d99a, #d9b264); border: 1px solid #8c6a2c;
+    padding: 3px 9px 3px 5px; border-radius: 12px; box-shadow: 0 1px 5px rgba(0,0,0,0.45);
+    animation: playGlow 2.2s ease-in-out infinite;
+  }
+  .p-play i {
+    width: 16px; height: 16px; border-radius: 50%; background: #a3271b; position: relative; flex: none;
+  }
+  .p-play i::after {
+    content: ""; position: absolute; left: 6px; top: 4px;
+    border-left: 6px solid #f8e7c2; border-top: 4px solid transparent; border-bottom: 4px solid transparent;
+  }
+  .p-play:hover { filter: brightness(1.08); }
+  @keyframes playGlow { 0%,100% { box-shadow: 0 1px 5px rgba(0,0,0,0.45); } 50% { box-shadow: 0 0 0 4px rgba(244,217,154,0.28), 0 1px 5px rgba(0,0,0,0.45); } }
+  #videoModal {
+    position: fixed; inset: 0; z-index: 60; display: none; align-items: center; justify-content: center;
+    background: rgba(20,12,6,0.72); backdrop-filter: blur(2px);
+  }
+  #videoModal.open { display: flex; }
+  .vm-card {
+    width: min(860px, 92vw); max-height: 90vh; display: flex; flex-direction: column;
+    background: linear-gradient(180deg, #2f2418, #241a10); border: 1px solid #6b552f; border-bottom: 2px solid var(--gold);
+    box-shadow: 0 10px 40px rgba(0,0,0,0.5); padding: 10px 12px 12px; color: #efe2c4;
+  }
+  .vm-head { display: flex; align-items: center; gap: 9px; margin-bottom: 8px; }
+  .vm-tag { font-family: "STKaiti","Kaiti SC",serif; font-size: 11px; letter-spacing: 2px; color: #f3dfb6; background: rgba(140,32,24,0.92); border: 1px solid #d8a25c; padding: 2px 7px; flex: none; }
+  .vm-title { flex: 1; font-family: "STKaiti","Kaiti SC",serif; font-size: 15px; letter-spacing: 1px; color: #f4d99a; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .vm-close { flex: none; width: 26px; height: 26px; border: 1px solid rgba(200,170,110,0.4); background: rgba(0,0,0,0.25); color: #e9c877; cursor: pointer; font-size: 13px; }
+  .vm-video { width: 100%; max-height: 72vh; background: #000; display: block; }
+  .vm-list { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
+  .vm-list:empty { display: none; }
+  .vm-item { text-align: left; border: 1px solid rgba(200,170,110,0.3); background: rgba(0,0,0,0.2); color: #ded1b2; font-size: 12px; padding: 5px 8px; cursor: pointer; font-family: inherit; }
+  .vm-item.on, .vm-item:hover { border-color: #e9c877; color: #f4d99a; }
+
+  /* ---- 作战态势 · 军事沙盘卡片 ---- */
+  .sb-maphead {
+    display: flex; justify-content: space-between; gap: 6px; font-size: 10.5px;
+    letter-spacing: 0.5px; color: #4a3b27; background: #e8d9b7;
+    border: 1px solid #cdb98f; padding: 4px 7px; margin-bottom: 4px;
+  }
+  /* 城市标题下方的敌军进军速览：点击城市即可看到「由哪 → 向哪」 */
+  .sb-brief {
+    margin-top: 9px; padding: 8px 9px 7px; border-radius: 2px;
+    background: linear-gradient(180deg, #f7edd4, #efe3c4);
+    border: 1px solid #cdb98f; border-left: 3px solid #3f4a56;
+  }
+  .sb-brief-t {
+    font-family: "STKaiti", "Kaiti SC", "Songti SC", serif; font-size: 12.5px;
+    letter-spacing: 2px; color: #8f2f22; margin-bottom: 6px;
+    padding-bottom: 5px; border-bottom: 1px dashed #c9b48a;
+  }
+  .sb-brief .sb-march { margin: 0 0 6px; }
+  .sb-brief .sb-summary { margin: 0; padding: 0; background: transparent; border-left: none; }
+
+  /* 敌军进军动态示意条（坐标轴/坐标网已移除） */
+  .sb-march { display: flex; align-items: center; gap: 7px; margin: 6px 0 8px; font-size: 10px; letter-spacing: 0.5px; color: #4a3b27; }
+  .sb-march-cap { flex: none; color: #8f2f22; }
+  .sb-march-to { flex: none; color: #8f2f22; font-weight: 700; }
+  .sb-march-track {
+    position: relative; flex: 1; min-width: 40px; height: 12px; overflow: hidden;
+    border-top: 1px dashed #b9a479; border-bottom: 1px solid rgba(185,164,121,0.35);
+    background: linear-gradient(90deg, rgba(63,74,86,0.10), rgba(163,39,27,0.10));
+  }
+  /* 用 transform 做动画（只走合成层，不触发逐帧 layout） */
+  .sb-march-track i {
+    position: absolute; top: 2px; left: 0; width: 7px; height: 7px; border-radius: 50%;
+    background: #e6c071; box-shadow: 0 0 5px #c99a3c;
+    animation: sbFlow 2.4s linear infinite; will-change: transform;
+  }
+  .sb-march-track i:nth-child(2) { animation-delay: -0.8s; }
+  .sb-march-track i:nth-child(3) { animation-delay: -1.6s; }
+  @keyframes sbFlow {
+    from { transform: translateX(-10px); opacity: 0; }
+    12% { opacity: 1; }
+    88% { opacity: 1; }
+    to { transform: translateX(130px); opacity: 0; }
+  }
+  .sb-summary {
+    font-size: 10.5px; line-height: 1.6; color: #403525; background: #f1e6cb;
+    border-left: 3px solid #3f4a56; padding: 6px 8px; margin: 4px 0 7px;
+  }
+  .sb-summary b { color: #8f2f22; }
+  .sb-dir b { color: #a3271b; }
+  .sb-forcebar {
+    display: flex; height: 15px; margin: 7px 0 5px; border: 1px solid #b9a479;
+    font-size: 9.5px; line-height: 13px; color: #f7ecd2; letter-spacing: 0.5px; overflow: hidden;
+  }
+  .sb-forcebar .sb-ours { background: #a3271b; padding-left: 6px; white-space: nowrap; }
+  .sb-forcebar .sb-enemy { background: #3f4a56; flex: 1; text-align: right; padding-right: 6px; }
+  .sb-legend { display: flex; flex-wrap: wrap; gap: 5px 9px; font-size: 9.5px; color: #6b5a3d; margin-bottom: 5px; }
+  .sb-legend span { display: inline-flex; align-items: center; gap: 3px; }
+  .sb-legend i { display: inline-block; width: 8px; height: 8px; }
+  .sb-sq.enemy { background: #2f6fb0; transform: rotate(45deg); }
+  .sb-sq.ours { background: #a3271b; transform: rotate(45deg); }
+  .sb-ar { width: 0 !important; height: 0 !important; border-left: 8px solid #8a6a3e; border-top: 4px solid transparent; border-bottom: 4px solid transparent; }
+  .sb-sub {
+    font-size: 10px; letter-spacing: 2px; color: #8f2f22; margin: 8px 0 4px;
+    display: flex; align-items: center; gap: 5px;
+  }
+  .sb-sub::before { content: "◆"; font-size: 7px; }
+  .sb-sub.enemy { color: #3f4a56; }
+  .sb-sub.enemy::before { content: "⊠"; font-size: 11px; }
+  .sb-unit {
+    border: 1px solid #d3bf98; border-left: 3px solid #a3271b; background: #f3e8cd;
+    padding: 5px 7px; margin: 4px 0; font-size: 10.5px;
+  }
+  .sb-unit.enemy { border-left-color: #3f4a56; background: #ece7d9; }
+  .sb-unit-click { cursor: pointer; transition: box-shadow .15s ease, background .15s ease, transform .12s ease; }
+  .sb-unit-click:hover, .sb-unit-click:focus {
+    outline: none; transform: translateY(-1px);
+    box-shadow: 0 0 0 1px rgba(150,118,47,0.55), 0 2px 8px rgba(58,44,28,0.12);
+    background: #f7f1e2;
+  }
+  .sb-unit-click.enemy:hover, .sb-unit-click.enemy:focus {
+    box-shadow: 0 0 0 1px rgba(26,74,138,0.55), 0 2px 8px rgba(11,47,102,0.12);
+    background: #e8eef6;
+  }
+  .sb-unit-click.active-replay {
+    box-shadow: 0 0 0 2px rgba(150,118,47,0.7);
+  }
+  .sb-unit-click.enemy.active-replay {
+    box-shadow: 0 0 0 2px rgba(26,74,138,0.7);
+  }
+  .sb-replay-hint {
+    margin-left: auto; font-size: 10px; font-weight: 600; letter-spacing: 0.5px;
+    color: #96762f; opacity: 0.75; white-space: nowrap;
+  }
+  .sb-unit-click.enemy .sb-replay-hint { color: #2a5f9e; }
+  .sb-unit-click:hover .sb-replay-hint, .sb-unit-click:focus .sb-replay-hint { opacity: 1; }
+  .sb-top { display: flex; align-items: center; gap: 5px; margin-bottom: 3px; }
+  .sb-top b { font-family: "STKaiti", "Kaiti SC", "Songti SC", serif; font-size: 12px; letter-spacing: 0.5px; }
+  .sb-code { font-size: 11px; color: #a3271b; }
+  .sb-unit.enemy .sb-code { color: #3f4a56; }
+  .sb-grid { display: flex; flex-direction: column; gap: 1px; color: #5a4a32; }
+  .sb-grid span { display: flex; gap: 5px; line-height: 1.5; }
+  .sb-grid em { font-style: normal; color: #332718; flex: 1; }
+  .sb-grid .sb-dir { color: #8f2f22; font-weight: 600; }
+  .sb-unit.enemy .sb-dir { color: #36414d; }
+  .sb-ps { margin-top: 3px; padding-top: 3px; border-top: 1px dashed #d3bf98; font-size: 10px; color: #6b5a3d; line-height: 1.5; }
+
+  /* ---- 开场页 ---- */
+  #intro {
+    position: fixed; inset: 0; z-index: 30;
+    display: flex; align-items: center; justify-content: center;
+    background: radial-gradient(ellipse at 50% 38%, #5a2118 0%, #33160f 55%, #200d08 100%);
+    color: #f0e9dc; transition: opacity .6s; opacity: 1;
+  }
+  #intro::after {
+    content: ""; position: absolute; inset: 0; pointer-events: none; opacity: 0.10;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.78' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.6'/%3E%3C/svg%3E");
+  }
+  #intro.hide { opacity: 0; pointer-events: none; }
+  .intro-card { text-align: center; max-width: 660px; padding: 40px 34px; position: relative; border: 1px solid rgba(212,170,96,0.35); box-shadow: inset 0 0 0 4px rgba(212,170,96,0.10); }
+  .intro-card::before, .intro-card::after { content: "◆"; position: absolute; color: #c9a35a; font-size: 11px; }
+  .intro-card::before { top: -7px; left: 50%; transform: translateX(-50%); }
+  .intro-card::after { bottom: -7px; left: 50%; transform: translateX(-50%); }
+  .intro-card .kicker { font-size: 12.5px; letter-spacing: 9px; color: #c9a35a; margin-bottom: 20px; }
+  .intro-card h1 {
+    font-family: "STKaiti", "Kaiti SC", "Songti SC", "STSong", serif;
+    font-size: 72px; letter-spacing: 30px; text-indent: 30px; color: #f2d38a;
+    text-shadow: 0 4px 26px rgba(242,211,138,0.32);
+  }
+  .intro-rule { width: 300px; height: 8px; margin: 16px auto 12px; border-top: 2px solid #c9a35a; border-bottom: 1px solid #8f6b32; position: relative; }
+  .intro-rule::before { content: "★"; position: absolute; top: -9px; left: 50%; transform: translateX(-50%); color: #e9c877; font-size: 13px; background: #3b1a11; padding: 0 8px; }
+  .intro-card .years { font-family: "Songti SC", "STSong", serif; font-size: 15px; letter-spacing: 8px; color: #d9c8a8; margin: 0 0 32px; display: flex; flex-wrap: wrap; justify-content: center; align-items: baseline; gap: 6px 0; }
+  .intro-card .years-seg { white-space: nowrap; }
+  .intro-card .years-dash { letter-spacing: 4px; padding: 0 4px; }
+  .intro-stats { display: flex; justify-content: center; gap: 30px; margin-bottom: 34px; flex-wrap: wrap; }
+  .intro-stats div { min-width: 78px; border-top: 1px solid rgba(201,163,90,0.35); padding-top: 8px; }
+  .intro-stats b { display: block; font-size: 24px; color: #f2d38a; font-family: "Songti SC", serif; }
+  .intro-stats span { font-size: 11.5px; color: #b8a687; letter-spacing: 2px; }
+  .intro-btns { display: flex; gap: 14px; justify-content: center; }
+  .intro-btns .btn {
+    background: rgba(255,255,255,0.05); border: 1px solid rgba(233,200,119,0.55); color: #f0e9dc;
+    padding: 11px 34px; border-radius: 2px; font-size: 15px; letter-spacing: 5px; box-shadow: none;
+  }
+  .intro-btns .btn.primary { background: #a3271b; border-color: #d8a15a; }
+  .intro-btns .btn:hover { transform: translateY(-1px); }
+  .intro-note { margin-top: 26px; font-size: 12.5px; color: #d4c19a; letter-spacing: 1px; line-height: 1.8; }
+  .intro-source { margin-top: 10px; font-size: 12px; color: #c9b183; letter-spacing: 1px; }
+
+  /* ---- tooltip ---- */
+  #tooltip {
+    position: fixed; display: none; z-index: 40; pointer-events: none;
+    background: rgba(43,33,22,0.94); color: #f0e1bd; font-size: 12px;
+    border: 1px solid #96762f; border-radius: 2px; padding: 5px 10px; letter-spacing: 1px;
+  }
+  #webglFail {
+    position: fixed; inset: 0; z-index: 50; display: none;
+    align-items: center; justify-content: center; background: #e6dcc2; color: var(--ink);
+    font-size: 15px; text-align: center; line-height: 2;
+  }
+
+  /* 桌面保持仪式感；窄屏启用抽屉与菜单（见下方 @media） */
+  /* 比例尺：横条固定 1 厘米长，文字随地图缩放实时更新 */
+  #scaleBar {
+    position: absolute; right: 300px; bottom: 134px; pointer-events: none;
+    background: var(--paper); border: 1px solid var(--paper-line); border-radius: 2px;
+    padding: 5px 10px 4px; box-shadow: 2px 2px 0 rgba(112,86,48,0.18);
+    display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ink); letter-spacing: 1px;
+  }
+  #scaleBar .sb-bar { width: 1cm; height: 6px; border: 2px solid var(--ink); border-top: none; }
+
+  /* 关于地图与数据 */
+  #aboutMap {
+    position: absolute; left: 22px; bottom: 96px; z-index: 6; max-width: 280px;
+    background: var(--paper); border: 1px solid var(--paper-line); border-radius: 2px;
+    box-shadow: inset 0 0 0 1px #ead9b2, 0 0 0 3px rgba(150,118,66,0.14), 4px 6px 18px rgba(60,40,20,0.22);
+    font-size: 12.5px; color: var(--ink2); padding: 0;
+  }
+  #aboutMap summary {
+    list-style: none; cursor: pointer; padding: 8px 12px; font-size: 13px; letter-spacing: 2px;
+    color: var(--accent); user-select: none;
+  }
+  #aboutMap summary::-webkit-details-marker { display: none; }
+  #aboutMap .about-body { padding: 0 12px 10px; line-height: 1.65; font-size: 12.5px; color: var(--ink2); }
+  #aboutMap .about-body p { margin: 0 0 6px; }
+  body:not(.guided) #aboutMap { display: none; } /* 自由探索时图例已含说明；引导模式显示可展开注记 */
+  body.guided #legend { display: none; } /* 引导时用「关于地图与数据」替代整块图例，避免与章节卡抢空间 */
+  #narrowHint {
+    display: none; position: absolute; top: 8px; left: 50%; transform: translateX(-50%);
+    z-index: 8; background: rgba(43,33,22,0.88); color: #f0e1bd; border: 1px solid #96762f;
+    border-radius: 2px; padding: 5px 12px; font-size: 12px; letter-spacing: 1px; pointer-events: none;
+    white-space: nowrap; max-width: calc(100% - 24px); overflow: hidden; text-overflow: ellipsis;
+  }
+  #drawerHandle {
+    display: none; width: 100%; border: none; background: transparent; color: var(--ink2);
+    font-family: inherit; font-size: 12px; letter-spacing: 2px; padding: 6px 0 2px; cursor: pointer;
+  }
+  #drawerHandle .grip {
+    display: block; width: 42px; height: 4px; margin: 0 auto 4px; border-radius: 2px; background: #c3ac80;
+  }
+  .p-start-guide { margin-top: 8px; width: 100%; }
+  .vm-tag-note { display: block; font-size: 11px; color: #c9b183; margin: 4px 12px 0; letter-spacing: 0.5px; }
+
+  /* ---- 开场页窄屏排版（桌面仪式感不变） ---- */
+  @media (max-width: 720px) {
+    .intro-card { max-width: calc(100% - 28px); padding: 28px 16px; }
+    .intro-card .kicker { font-size: 11px; letter-spacing: 2px; margin-bottom: 14px; }
+    .intro-card h1 { font-size: 48px; letter-spacing: 12px; text-indent: 12px; }
+    .intro-rule { width: min(240px, 70vw); }
+    .intro-card .years { font-size: 13px; letter-spacing: 2px; margin-bottom: 22px; }
+    .intro-card .years-dash { letter-spacing: 2px; }
+    .intro-stats { gap: 14px 18px; margin-bottom: 24px; }
+    .intro-stats div { min-width: 64px; }
+    .intro-stats b { font-size: 20px; }
+    .intro-stats span { font-size: 11px; letter-spacing: 1px; }
+    .intro-btns { flex-wrap: nowrap; gap: 10px; }
+    .intro-btns .btn {
+      padding: 10px 14px; font-size: 14px; letter-spacing: 2px; white-space: nowrap;
+      flex: 1 1 auto; min-width: 0;
+    }
+    .intro-note { font-size: 12px; letter-spacing: 0.5px; }
+  }
+  @media (max-width: 390px) {
+    .intro-card h1 { font-size: 42px; letter-spacing: 8px; text-indent: 8px; }
+    .intro-btns .btn { padding: 10px 10px; font-size: 13px; letter-spacing: 1px; }
+  }
+
+  /* ---- 窄屏主界面：菜单 + 底部抽屉，不硬拦截 ---- */
+  @media (max-width: 1023px) {
+    #btnMenu { display: inline-flex; position: absolute; top: 14px; right: 14px; z-index: 13; }
+    #ctrl {
+      top: 52px; right: 12px; left: auto; max-width: min(320px, calc(100% - 24px));
+      flex-direction: column; align-items: stretch; gap: 8px;
+      background: var(--paper); border: 1px solid var(--paper-line); border-radius: 2px;
+      padding: 10px; box-shadow: 0 8px 24px rgba(60,40,20,0.28);
+      display: none;
+    }
+    #ctrl.menu-open { display: flex; }
+    #routeChips { justify-content: flex-start; }
+    #titleBox { max-width: calc(100% - 100px); }
+    #titleBox h1 { font-size: 20px; letter-spacing: 2px; }
+    #titleBox .hint { display: none; }
+    #legend { display: none !important; }
+    #aboutMap { left: 12px; bottom: auto; top: 60px; max-width: min(280px, calc(100% - 24px)); }
+    #sideCol {
+      top: auto; right: 0; left: 0; width: 100% !important; max-width: none !important;
+      bottom: 96px; /* 坐在地理节点条上方，避免挡住底部节点 */
+      max-height: min(52vh, 480px); height: auto;
+      flex-direction: column; gap: 0;
+      background: transparent; z-index: 9;
+      transition: transform .28s ease;
+    }
+    #sideCol.drawer-collapsed {
+      transform: translateY(calc(100% - 34px));
+    }
+    #sideCol > * { max-height: none; }
+    #drawerHandle { display: block; background: var(--paper); border: 1px solid var(--paper-line); border-bottom: none; border-radius: 10px 10px 0 0; }
+    #guideCard { border-radius: 0; max-height: 38vh; overflow: auto; }
+    #panel {
+      width: 100%; max-height: 40vh !important; border-radius: 0; transform: none;
+      box-shadow: none; border-left: none; border-right: none;
+    }
+    #panel:not(.open) { display: none; }
+    #dock {
+      left: 0; right: 0; transform: none; width: 100% !important; max-width: none !important;
+      bottom: 0; border-radius: 0; z-index: 10; /* 始终可见，可横滑节点 */
+    }
+    #scaleBar { right: 12px; bottom: 110px; left: auto; }
+    #narrowHint { display: block; }
+    #tlMeta span:last-child { display: none; }
+    #aboutMap { max-height: 36vh; overflow: auto; }
+    .g-text { font-size: 14px; }
+  }
+</style>
+</head>
+<body>
+
+<canvas id="stage"></canvas>
+<div id="vignette"></div>
+<div id="grain"></div>
+
+<div id="hud">
+  <div id="titleBox">
+    <div class="title-line">
+      <h1>中国工农红军<b>长征</b></h1>
+      <div id="seal"><span>長征</span><span>一九三四</span></div>
+    </div>
+    <div class="title-rule"></div>
+    <div class="sub">1934.10 — 1935.10 · 中央红军长征 · 沉浸式三维课件</div>
+    <div class="hint">拖拽旋转 · 滚轮/捏合缩放地图 · 右键平移 · 点击城市节点查看事件与敌我态势</div>
+  </div>
+
+  <div id="narrowHint">横屏或电脑上看三维地图更清楚</div>
+  <button class="btn" id="btnMenu" aria-label="打开菜单" aria-expanded="false" aria-controls="ctrl">菜单</button>
+  <div id="ctrl">
+    <div id="zoomCtl" title="地图缩放">
+      <button id="btnZoomOut" aria-label="缩小地图">−</button>
+      <button id="btnZoomIn" aria-label="放大地图">＋</button>
+      <span>地图缩放</span>
+    </div>
+    <div id="routeChips"></div>
+    <button class="btn toggle on" id="btnTerrain" aria-pressed="true">真实地形：开</button>
+    <button class="btn toggle on" id="btnSituation" aria-pressed="true">军事沙盘：开</button>
+    <button class="btn" id="btnReset">复位全国视角</button>
+    <button class="btn primary" id="btnGuide">章节课件</button>
+  </div>
+
+  <div id="legend">
+    <h3>圖 例</h3>
+    <div id="legendBody"></div>
+    <div id="elevLegend">
+      <div class="elev-title">海拔分层设色 · 真实高程</div>
+      <div id="elevBar"></div>
+      <div class="elev-scale"><span>0</span><span>1000</span><span>3000</span><span>5000m+</span></div>
+      <div class="elev-note">高程取自公开全球 DEM 实测数据，垂直方向适度夸张以凸显雪山、高原与峡谷。</div>
+    </div>
+  </div>
+
+  <div id="scaleBar"></div>
+
+  <details id="aboutMap">
+    <summary>关于地图与数据</summary>
+    <div class="about-body">
+      <p>高程取自公开全球 DEM，垂直方向适度夸张以凸显雪山、高原与峡谷；进军路线为教学示意，非测绘精度轨迹。</p>
+      <p>地图依据国家标准省级行政区划（含台湾省、南海诸岛及九段线）绘制。</p>
+      <p>开场「18 座大雪山 / 24 条大河 / 二万五千里」等为教材通行表述。</p>
+    </div>
+  </details>
+
+  <div id="sideCol">
+    <button type="button" id="drawerHandle" aria-label="收起或展开信息面板"><span class="grip"></span>章节与城市信息 · 点此收起/展开</button>
+    <div id="guideCard" class="hide" role="region" aria-label="章节课件"></div>
+    <div id="panel" role="region" aria-label="城市与部署详情"></div>
+  </div>
+
+  <div id="dock">
+    <div id="timeline">
+      <div id="geoWrap">
+        <button type="button" id="geoPrev" aria-label="向左滚动地理节点">‹</button>
+        <div id="geoBar"></div>
+        <button type="button" id="geoNext" aria-label="向右滚动地理节点">›</button>
+      </div>
+      <div id="tlMeta">
+        <span id="tlDate">1935年10月</span>
+        <span>底部节点可横滑 · 引导模式点节点翻章 · 自由探索点节点飞到该地</span>
+      </div>
+    </div>
+  </div>
+
+  <div id="intro">
+    <div class="intro-card">
+      <div class="kicker">中国工农红军 · 沉浸式三维交互课件</div>
+      <h1>长征</h1>
+      <div class="intro-rule"></div>
+      <div class="years"><span class="years-seg">一九三四年十月</span><span class="years-dash">——</span><span class="years-seg">一九三五年十月</span></div>
+      <div class="intro-stats">
+        <div><b>1路</b><span>中央红军</span></div>
+        <div><b>11省</b><span>转战地域</span></div>
+        <div><b>18座</b><span>翻越大雪山</span></div>
+        <div><b>24条</b><span>渡过大河</span></div>
+        <div><b>二万五</b><span>千里行程</span></div>
+      </div>
+      <div class="intro-source">数据条为教材通行表述</div>
+      <div class="intro-btns">
+        <button class="btn primary" id="btnIntroGuide">进入章节课件</button>
+        <button class="btn" id="btnIntroFree">自由探索</button>
+      </div>
+      <div class="intro-note">真实高程三维地形 · 敌军与我军部署及进军线路<br>地图依据国家标准省级行政区划（含台湾省、南海诸岛及九段线）绘制</div>
+    </div>
+  </div>
+
+  <div id="tooltip"></div>
+</div>
+
+<div id="webglFail">当前浏览器不支持 WebGL，无法呈现三维地图。<br>请使用较新版本的 Chrome / Edge / Safari 打开本课件。</div>
+
+<script src="lib/three.min.js"></script>
+<script src="lib/OrbitControls.js"></script>
+<script src="data/china.js"></script>
+<script src="data/dem.js"></script>
+<script src="data/geo.js"></script>
+<script src="data/battle.js"></script>
+<script src="data/videos.js"></script>
+<script src="src/app.js"></script>
+</body>
+</html>
