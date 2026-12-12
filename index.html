@@ -68,9 +68,10 @@
   }
   .title-line { display: flex; align-items: center; gap: 16px; }
   #titleBox h1 {
-    font-family: "STKaiti", "Kaiti SC", "Songti SC", "STSong", serif;
-    font-size: 30px; letter-spacing: 6px; color: #332414; font-weight: 700;
-    text-shadow: 0 1px 0 rgba(255,248,225,0.7);
+    font-family: "毛泽东字体", "Mao Zedong", "方正字迹-毛泽东简体", "MaoZeDong", "Xingkai SC", "STXingkai", "华文行楷", "STKaiti", cursive;
+    font-size: 36px; letter-spacing: 4px; color: #c0281c; font-weight: 400;
+    white-space: nowrap;
+    text-shadow: 0 1px 0 rgba(255,248,225,0.8);
   }
   #titleBox h1 b { color: var(--accent); }
   #seal {
@@ -160,6 +161,8 @@
   .lgw { display: inline-flex; align-items: center; gap: 2px; flex: none; width: 34px; }
   .lgw i { display: block; background: var(--deep); border-radius: 1px; }
   .lgw.red i { background: #b3261b; }
+  .lgfac { display: inline-flex; gap: 2px; flex: none; width: 34px; }
+  .lgfac i { display: block; width: 7px; height: 7px; border-radius: 50%; }
   .lgw.blue i { background: #2f6fb0; box-shadow: 0 0 4px #9fe3ff; }
   .lgdef.blue { filter: hue-rotate(185deg) saturate(2.2) brightness(1.6); }
   .lgdef { display: inline-block; width: 26px; height: 9px; flex: none;
@@ -646,7 +649,7 @@
     #ctrl.menu-open { display: flex; }
     #routeChips { justify-content: flex-start; }
     #titleBox { max-width: calc(100% - 100px); }
-    #titleBox h1 { font-size: 20px; letter-spacing: 2px; }
+    #titleBox h1 { font-size: 24px; letter-spacing: 1px; white-space: nowrap; }
     #titleBox .hint { display: none; }
     #legend { display: none !important; }
     #aboutMap { left: 12px; bottom: auto; top: 60px; max-width: min(280px, calc(100% - 24px)); }
@@ -679,6 +682,44 @@
     #aboutMap { max-height: 36vh; overflow: auto; }
     .g-text { font-size: 14px; }
   }
+  /* 分步讲解条（湘江等分步战役） */
+  #stepBar {
+    position: absolute; left: 50%; top: 14px; transform: translateX(-50%); z-index: 11;
+    width: min(560px, calc(100% - 560px)); min-width: 380px;
+    background: rgba(24,20,16,0.9); color: #f3e6c8; border: 1px solid #96762f; border-radius: 4px;
+    box-shadow: 0 6px 20px rgba(0,0,0,0.35); padding: 8px 10px 9px; font-size: 13px;
+  }
+  #stepBar.hide { display: none; }
+  #stepBar .st-tabs { display: flex; gap: 4px; margin-bottom: 7px; }
+  #stepBar .st-tab {
+    flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 5px; padding: 5px 6px;
+    background: transparent; border: 1px solid #5c4a2c; border-radius: 3px; color: #b9a57c;
+    font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; overflow: hidden;
+  }
+  #stepBar .st-tab b {
+    flex: none; width: 18px; height: 18px; line-height: 18px; text-align: center; border-radius: 50%;
+    background: #4a3b22; color: #f3e6c8; font-size: 11px;
+  }
+  #stepBar .st-tab span { overflow: hidden; text-overflow: ellipsis; }
+  #stepBar .st-tab.done { color: #d9c69c; }
+  #stepBar .st-tab.done b { background: #7a5a2a; }
+  #stepBar .st-tab.on { background: #a3271b; border-color: #e0a060; color: #fff; }
+  #stepBar .st-tab.on b { background: #fff; color: #a3271b; }
+  #stepBar .st-cap { line-height: 1.6; font-size: 13px; }
+  #stepBar .st-date { display: inline-block; margin-right: 6px; padding: 0 6px; background: #f0c46a; color: #2b2116; border-radius: 2px; font-weight: 700; }
+  #stepBar .st-nav { display: flex; gap: 8px; margin-top: 7px; }
+  #stepBar .st-nav .btn { flex: 1; padding: 6px 8px; font-size: 13px; }
+  @media (max-width: 1023px) {
+    #stepBar { top: 6px; left: 6px; right: 6px; transform: none; width: auto; min-width: 0; padding: 6px 8px 7px; }
+    #stepBar .st-tab span { display: none; }
+    #stepBar .st-tab { justify-content: center; }
+    #stepBar .st-tab.on span { display: inline; overflow: visible; }
+    #stepBar .st-tab.on { flex: 3 1 auto; }
+    #stepBar .st-cap { font-size: 12.5px; }
+    body.has-steps #titleBox, body.has-steps #narrowHint, body.has-steps #aboutMap { display: none !important; }
+    body.has-steps #btnMenu { top: auto; bottom: 150px; right: 10px; }
+    body.has-steps #ctrl { top: auto; bottom: 190px; }
+  }
 </style>
 </head>
 <body>
@@ -690,7 +731,7 @@
 <div id="hud">
   <div id="titleBox">
     <div class="title-line">
-      <h1>中国工农红军<b>长征</b></h1>
+      <h1>伟大的长征</h1>
       <div id="seal"><span>長征</span><span>一九三四</span></div>
     </div>
     <div class="title-rule"></div>
@@ -724,6 +765,7 @@
     </div>
   </div>
 
+  <div id="stepBar" class="hide" role="region" aria-label="战役分步讲解"></div>
   <div id="scaleBar"></div>
 
   <details id="aboutMap">
@@ -770,7 +812,7 @@
       </div>
       <div class="intro-source">数据条为教材通行表述</div>
       <div class="intro-btns">
-        <button class="btn primary" id="btnIntroGuide">进入章节课件</button>
+        <button class="btn primary" id="btnIntroGuide">开始征途</button>
         <button class="btn" id="btnIntroFree">自由探索</button>
       </div>
       <div class="intro-note">真实高程三维地形 · 敌军与我军部署及进军线路<br>地图依据国家标准省级行政区划（含台湾省、南海诸岛及九段线）绘制</div>
