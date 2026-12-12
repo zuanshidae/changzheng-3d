@@ -759,7 +759,7 @@ ROUTES.forEach(function (route) {
 
 /* ==================== 七、路线（分段弧线管） ==================== */
 
-const ROUTE_LIFT = 14;
+const ROUTE_LIFT = 5;
 const routesGroup = new THREE.Group();
 scene.add(routesGroup);
 const pulses = [];
@@ -793,7 +793,7 @@ function makeRouteSegs() {
       }
       const curve = new THREE.CatmullRomCurve3(pts);
       const len = na.pos.distanceTo(nb.pos);
-      const radius = 4.2;
+      const radius = 2.5;
       const geo = new THREE.TubeGeometry(curve, Math.max(14, Math.round(len / 16)), radius, 7, false);
       const mesh = new THREE.Mesh(geo, route.tubeMat);
       mesh.castShadow = true;
@@ -809,7 +809,7 @@ function makeRouteSegs() {
         const pt = curve.getPointAt(0.6);
         const tan = curve.getTangentAt(0.6).normalize();
         const cone = new THREE.Mesh(
-          new THREE.ConeGeometry(6, 17, 7),
+          new THREE.ConeGeometry(3.6, 10, 7),
           new THREE.MeshBasicMaterial({ color: route.color })
         );
         cone.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), tan);
@@ -1040,7 +1040,41 @@ function clearForces() {
   siegeRings.length = 0;
   forceMarkers.length = 0;
   sandStart = 0;
-  if (typeof state !== 'undefined') state.sandCorridor = null;
+  _buildStep = 0;
+  if (typeof state !== 'undefined') { state.sandCorridor = null; state.sandStep = 0; }
+}
+
+/* 分步讲解：沙盘对象按 userData.step 归组（0＝始终显示）。当前步全显，已讲步淡化、标签隐藏，未讲步隐藏 */
+let _buildStep = 0;
+const _fgAdd = forcesGroup.add.bind(forcesGroup);
+forcesGroup.add = function (o) {
+  if (arguments.length > 1) { for (let i = 0; i < arguments.length; i++) forcesGroup.add(arguments[i]); return forcesGroup; }
+  if (o && o.userData && o.userData.step === undefined) o.userData.step = _buildStep;
+  return _fgAdd(o);
+};
+function stepFade(o) {
+  const cur = (typeof state !== 'undefined' && state.sandStep) || 0;
+  const s = (o && o.userData && o.userData.step) || 0;
+  if (!cur || !s || s === cur) return 1;
+  return s < cur ? 0.26 : 0;
+}
+function applySandStep() {
+  const now = performance.now() / 1000;
+  forcesGroup.children.forEach(function (o) {
+    const f = stepFade(o);
+    o.userData.stepHidden = f === 0 || (f < 1 && forceLabels.indexOf(o) >= 0 && !o.userData.keepPast);
+    if (forceLabels.indexOf(o) < 0) o.visible = f > 0;
+    const m = o.material;
+    if (m && !m.uniforms && m.opacity !== undefined) {
+      if (o.userData.baseOp === undefined) o.userData.baseOp = m.opacity;
+      m.opacity = o.userData.baseOp * f;
+    }
+    if (m && m.uniforms && m.uniforms.uFade) m.uniforms.uFade.value = f;
+  });
+  /* 当前步的箭头重新"生长"绘出 */
+  marchAnims.forEach(function (ma) {
+    if (ma.arrow && stepFade(ma.arrow) === 1 && ma.arrow.userData.step) { ma.replayT0 = now; ma.replayDur = 1.6; }
+  });
 }
 
 /* 方位与距离工具：dx=东向(经度差)，dy=北向(纬度差) */
@@ -1469,6 +1503,22 @@ function shortPlace(s) {
   return t;
 }
 
+/* 敌军派系配色（参照湘江战役形势示意图图例）：桂军浅蓝、中央军亮蓝、湘军深蓝、粤军绿 */
+const FACTION_COLORS = {
+  gui:  { c: 0x5aa6d6, g: 0xbfe8ff, css: '#5aa6d6' },
+  zy:   { c: 0x2f7fe0, g: 0x9fd4ff, css: '#2f7fe0' },
+  xiang:{ c: 0x1d4f8f, g: 0x8fb8e8, css: '#1d4f8f' },
+  yue:  { c: 0x2f8f6a, g: 0x9fe8c4, css: '#2f8f6a' },
+  def:  { c: 0x2f6fb0, g: 0x9fe3ff, css: '#2f6fb0' }
+};
+function factionOf(name) {
+  const t = String(name || '');
+  if (/桂军/.test(t)) return 'gui';
+  if (/湘军/.test(t)) return 'xiang';
+  if (/粤军/.test(t)) return 'yue';
+  if (/中央军/.test(t)) return 'zy';
+  return 'def';
+}
 /* 当前城市的敌我编成：敌军取 data/battle.js 中该城所属战役地域的史实部署；
    我军取该城 fs 中的红军条目。无史实数据时不再"就近推演"。 */
 function cityZone(nd) {
@@ -1479,9 +1529,9 @@ function cityUnits(nd) {
   const fs = nd.fs || [];
   const out = [];
   if (z) {
-    z.en.forEach(function (e) {
+    z.en.forEach(function (e, ei) {
       const p = e[3], s = p[0], t = p[p.length - 1];
-      out.push({
+      out.push({ step: z.stepOf ? z.stepOf.en[ei] || 0 : 0,
         side: 'enemy', name: e[0], strength: e[1], lon: s[0], lat: s[1],
         path: p, dir: [t[0] - s[0], t[1] - s[1]],
         pos: placeNear(z, s[0], s[1]), to: placeNear(z, t[0], t[1]), act: e[2], ps: ''
@@ -1496,6 +1546,17 @@ function cityUnits(nd) {
         pos: f.pos, act: f.act, ps: f.ps
       });
     });
+  }
+  if (z && z.rd) {
+    z.rd.forEach(function (r, ri) {
+      const p = r[3], s = p[0], t = p[p.length - 1];
+      out.push({ step: z.stepOf ? z.stepOf.rd[ri] || 0 : 0,
+        side: 'ours', name: r[0], strength: r[1], lon: s[0], lat: s[1], path: p,
+        dir: [t[0] - s[0], t[1] - s[1]], pos: placeNear(z, s[0], s[1]), to: placeNear(z, t[0], t[1]),
+        act: r[2], ps: '', main: !!r[4], tag: r[5] || ''
+      });
+    });
+    return out;
   }
   fs.forEach(function (f) {
     if (f.fk !== 'hj') return;
@@ -1639,7 +1700,8 @@ function sandCorridorNames(nd) {
 
 function buildCitySandtable(nd) {
   clearForces();
-  if (!situationOn || !nd) return;
+  /* 军事布防只在章节中呈现；全国/自由视角点选城市只放大地图，不生成沙盘 */
+  if (!situationOn || !nd || state.mode !== 'guided') { refreshViewLayers(); return; }
   state.sandCorridor = sandCorridorNames(nd);
   const y = MAP_DEPTH + terrainDelta(nd.lon, nd.lat) * TERRAIN_K + 30;
   sandBaseY = y;
@@ -1647,11 +1709,16 @@ function buildCitySandtable(nd) {
 
   /* 焦点城：暖色光晕 + 旋转的齿状包围圈（视频中"被围"态势） */
   const cy = groundXZ(center.x, center.z, 2);
+  const zS = cityZone(nd);
+  state.sandStep = zS && zS.steps ? 1 : 0;
+  if (!(zS && zS.noSiege)) {
   const halo = glowDisc(0xffa040, 58, 0.45);
   halo.position.set(center.x, cy, center.z); forcesGroup.add(halo);
   const ring = siegeRing(46, cityUnits(nd).some(function (u) { return u.side === 'enemy'; }) ? 0x3a6ea8 : 0xffc46b);
   ring.position.set(center.x, cy + 1, center.z);
   forcesGroup.add(ring); siegeRings.push(ring);
+  }
+  if (zS && zS.river) buildRiverFocus(zS.river, y);
 
   /* 地点名不进战区正中：右侧面板已有标题；地图上只留角落小芯片 */
   {
@@ -1668,7 +1735,8 @@ function buildCitySandtable(nd) {
 
   /* 我军进军：沿本路线后续 2 站画一条主红色箭头；兵力数字只进右侧面板 */
   const r0 = nd.routes[0];
-  if (r0 && r0.seq < r0.route.pts.length - 1) {
+  const zoneRd = cityZone(nd) && cityZone(nd).rd;   /* 战役有逐路史实线路时，不再画通用"下一站"箭头 */
+  if (!zoneRd && r0 && r0.seq < r0.route.pts.length - 1) {
     const pts = r0.route.pts, chain = [center.clone()];
     for (let k = r0.seq + 1; k < Math.min(pts.length, r0.seq + 3); k++) {
       const q = byName[pts[k].n];
@@ -1711,10 +1779,13 @@ function buildCitySandtable(nd) {
   const enemyUnits = units.filter(function (u) { return u.side === 'enemy'; })
     .slice().sort(function (a, b) { return strengthDiv(b.strength) - strengthDiv(a.strength); });
   const arrowBudget = {};
-  enemyUnits.forEach(function (u, i) { arrowBudget[u.name + '@' + u.lon] = i < 3; }); /* 最多 3 路敌主攻箭头 */
+  const maxArrows = (cityZone(nd) && cityZone(nd).maxArrows) || 3;
+  enemyUnits.forEach(function (u, i) { arrowBudget[u.name + '@' + u.lon] = i < maxArrows; }); /* 默认最多 3 路敌主攻箭头 */
 
   let enemyIdx = 0, labIdx = 1;
+  const zFix = cityZone(nd) && cityZone(nd).fixedLabels;
   units.forEach(function (u) {
+    _buildStep = u.step || 0;
     const a = v3(u.lon, u.lat, y);
     const enemy = u.side === 'enemy';
     if (!enemy && u.name === '红军') return;
@@ -1729,21 +1800,32 @@ function buildCitySandtable(nd) {
     const drawArrow = !enemy || arrowBudget[u.name + '@' + u.lon];
     const fKey = forceKey(u);
     if (drawArrow) {
-      ar = sandPolyArrow(poly, enemy ? 0x0b2f66 : 0xd2321c, arrowWidth(div) * (enemy ? 0.95 : 1.05), enemy ? 6 : 7, enemy ? 0x3a6ea8 : 0xffc46b);
+      const fc = FACTION_COLORS[factionOf(u.name)];
+      ar = sandPolyArrow(poly, enemy ? fc.c : 0xd2321c, arrowWidth(div) * (enemy ? 0.95 : 1.05), enemy ? 6 : 7, enemy ? fc.g : 0xffc46b);
       if (ar) {
         forcesGroup.add(ar);
-        marchAnims.push({ arrow: ar, grow: 0, delay: 0.5 + enemyIdx * 0.35, side: u.side, key: fKey });
+        marchAnims.push({ arrow: ar, grow: 0, delay: enemy ? 0.5 + enemyIdx * 0.35 : 0.15 + labIdx * 0.2, side: u.side, key: fKey });
         if (enemy) enemyIdx++;
+        /* 主进军线路上加行军队列 */
+        if (!enemy && u.main) {
+          for (let k = 0; k < 3; k++) {
+            const sp = redArmySprite(k === 0);
+            sp.userData.baseH = k === 0 ? 44 : 34;
+            forcesGroup.add(sp); forceLabels.push(sp);
+            redMarchers.push({ sp: sp, poly: ar.userData.path, y: 8, gap: k * 0.05, speed: 0.06, side: (k % 2 ? 1 : -1) * 3.5 });
+          }
+        }
       }
     }
 
     const gy = groundXZ(a.x, a.z, 3);
-    const mk = glowDisc(enemy ? 0x1a4f8c : 0xff8a4a, (enemy ? 14 : 9) + arrowWidth(div) * (enemy ? 2.15 : 1.6), enemy ? 0.62 : 0.5);
+    const mk = glowDisc(enemy ? FACTION_COLORS[factionOf(u.name)].c : 0xff8a4a,
+      ((enemy ? 14 : 9) + arrowWidth(div) * (enemy ? 2.15 : 1.6)) * (zFix ? 0.55 : 1), (enemy ? 0.62 : 0.5) * (zFix ? 0.6 : 1));
     mk.position.set(a.x, gy, a.z);
     mk.userData.baseScale = 1;
     forcesGroup.add(mk);
 
-    const lab = unitSprite(u.name, u.side);
+    const lab = unitSprite(u.tag || u.name, u.side);
     if (enemy) lab.userData.baseH = 36; /* 敌军短标签略放大，易读但不回退到叠牌 */
     const off0 = labelOffsetCandidates(labIdx)[0];
     lab.position.set(a.x + off0[0] * (enemy ? 1.15 : 1), gy + (enemy ? 36 : 30), a.z + off0[1] * (enemy ? 1.15 : 1));
@@ -1760,28 +1842,30 @@ function buildCitySandtable(nd) {
       poly: poly, w: arrowWidth(div),
       wx: a.x, wz: a.z, name: u.name
     });
+    if (zFix) lab.userData.offList = [[0, 0], [0, -22], [0, 20]];   /* 标签贴在部署地旁，不远漂 */
     labIdx++;
   });
+  _buildStep = 0;
 
   buildZoneLinesForts(nd, y);
-  forcesGroup.visible = true;
+  applySandStep();
   /* 聚焦城市时收起全局部署总览，避免两套态势叠加 */
-  situationGroup.visible = false;
+  refreshViewLayers();
 }
 
 /* 进军动态：箭头呼吸脉动 + 光点沿路线循环推进 + 卡通红军行军 */
 /* 敌军防线：深褐色宽带 + 朝敌方一侧的三角齿（工事符号）+ 沿线流动的暗红警示光 */
 const DEF_FS = [
-  'uniform vec3 uColor; uniform float uTime; varying vec2 vUv;',
+  'uniform vec3 uColor; uniform float uTime; uniform float uFade; varying vec2 vUv;',
   'void main(){',
   '  float s = vUv.x, v = vUv.y;',
   '  float pulse = 0.5 + 0.5 * sin(s / 22.0 - uTime * 2.4);',
   '  vec3 c = mix(uColor, vec3(0.85, 0.97, 1.0), pulse * 0.55);',
   '  float a = 0.92 - 0.25 * smoothstep(0.7, 1.0, abs(v));',
-  '  gl_FragColor = vec4(c, a);',
+  '  gl_FragColor = vec4(c, a * uFade);',
   '}'
 ].join('\n');
-function defenseMesh(pts3, y) {
+function defenseMesh(pts3, y, color) {
   const P = pts3.map(function (p) { return [p.x, p.z]; });
   const pos = [], uv = [], w = 2.4, tooth = 8, pitch = 13;
   function vtx(p, s, v) { pos.push(p[0], groundXZ(p[0], p[1], 5), p[1]); uv.push(s, v); }
@@ -1806,7 +1890,7 @@ function defenseMesh(pts3, y) {
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geo.setAttribute('aUv', new THREE.Float32BufferAttribute(uv, 2));
   const mat = new THREE.ShaderMaterial({
-    uniforms: { uColor: { value: new THREE.Color(0x1a4a8a) }, uTime: { value: 0 } },
+    uniforms: { uColor: { value: new THREE.Color(color || 0x1a4a8a) }, uTime: { value: 0 }, uFade: { value: 1 } },
     vertexShader: ARROW_VS, fragmentShader: DEF_FS,
     transparent: true, side: THREE.DoubleSide, depthTest: false, depthWrite: false
   });
@@ -1864,8 +1948,10 @@ function buildZoneLinesForts(nd, y) {
   const z = cityZone(nd);
   if (!z) return;
   z.ln.forEach(function (l, li) {
+    _buildStep = z.stepOf ? z.stepOf.ln[li] || 0 : 0;
     const pts = l[2].map(function (c) { return v3(c[0], c[1], y + 1); });
-    const dm = defenseMesh(pts, y + 1);
+    /* 分步战役：防线统一用棕褐色，与蓝色敌军箭头区分 */
+    const dm = defenseMesh(pts, y + 1, z.fixedLabels ? 0x6b4a2e : FACTION_COLORS[factionOf(l[1] + l[0])].c);
     forcesGroup.add(dm); forceDefense.push(dm);
     /* 防线地图上只留短名，担任说明进右侧面板 */
     const shortLn = String(l[0] || '').split(/[（(·]/)[0].slice(0, 6);
@@ -1878,12 +1964,13 @@ function buildZoneLinesForts(nd, y) {
     forcesGroup.add(lab); forceLabels.push(lab);
     attachLeaderLine(lab, 0x2a5f9e);
   });
+  _buildStep = 0;
   /* 城池：略减密度——跳过与长征节点重合者，再按距焦点城远近最多留 3 座 */
   const forts = z.ft.filter(function (f) {
     return !nodes.some(function (n) { return distDeg(n.lon, n.lat, f[1], f[2]) < 0.12; });
   }).slice().sort(function (a, b) {
     return distDeg(nd.lon, nd.lat, a[1], a[2]) - distDeg(nd.lon, nd.lat, b[1], b[2]);
-  }).slice(0, 6); /* 沿线重要城池多留几座，配合碰撞避让 */
+  }).slice(0, z.ftMax || 6); /* 沿线重要城池多留几座，配合碰撞避让 */
   forts.forEach(function (f, fi) {
     const p = v3(f[1], f[2], y);
     const gy = groundXZ(p.x, p.z, 0);
@@ -1895,11 +1982,80 @@ function buildZoneLinesForts(nd, y) {
     lab.userData.baseH = 20; /* 城名略放大，仍小于常规节点大牌 */
     lab.position.copy(p); lab.position.y = gy + 30;
     lab.userData.anchor = new THREE.Vector3(p.x, gy + 10, p.z);
-    lab.userData.offList = labelOffsetCandidates(fi + 5);
+    lab.userData.offList = z.fixedLabels ? [[0, 0], [0, -20], [0, 18]] : labelOffsetCandidates(fi + 5);
     lab.userData.lod = 4200; lab.userData.pri = 2.2;
     forcesGroup.add(lab); forceLabels.push(lab);
     attachLeaderLine(lab, 0xf0c46a);
   });
+  /* 重要战斗地点（#）与红军集结地域（红色光斑） */
+  (z.bt || []).forEach(function (b, bi) {
+    _buildStep = z.stepOf ? z.stepOf.bt[bi] || 0 : 0;
+    const p = v3(b[1], b[2], y), gy = groundXZ(p.x, p.z, 0);
+    const ic = battleSprite(); ic.position.set(p.x, gy + 10, p.z); ic.userData.baseH = 22; ic.userData.keepPast = true;
+    forcesGroup.add(ic); forceLabels.push(ic);
+    const lab = hudTag(b[0], '', 'ours');
+    lab.userData.baseH = 17;
+    lab.position.set(p.x, gy + 30, p.z);
+    lab.userData.anchor = new THREE.Vector3(p.x, gy + 10, p.z);
+    lab.userData.offList = labelOffsetCandidates(bi + 9);
+    lab.userData.lod = 4600; lab.userData.pri = 3.2;
+    forcesGroup.add(lab); forceLabels.push(lab);
+    attachLeaderLine(lab, 0xff7a52);
+  });
+  _buildStep = 0;
+  (z.rc || []).forEach(function (r) {
+    const p = v3(r[1], r[2], y), gy = groundXZ(p.x, p.z, 2);
+    const d = glowDisc(0xe0281c, 44, 0.75); d.position.set(p.x, gy, p.z);
+    forcesGroup.add(d);
+  });
+}
+/* 战役主河流高亮（湘江）：贴地亮蓝宽带 + 白色描边 + 河名 + 渡口标记 */
+function buildRiverFocus(rv, y) {
+  const P = drapePoly(rv.pts.map(function (c) { return v3(c[0], c[1], y); }), 3.5);
+  function ribbon(w, color, op, ro) {
+    const pos = [];
+    for (let i = 0; i < P.length - 1; i++) {
+      const a = P[i], b = P[i + 1], dx = b.x - a.x, dz = b.z - a.z, l = Math.hypot(dx, dz) || 1;
+      const nx = -dz / l * w, nz = dx / l * w;
+      pos.push(a.x + nx, a.y, a.z + nz, a.x - nx, a.y, a.z - nz, b.x - nx, b.y, b.z - nz,
+               a.x + nx, a.y, a.z + nz, b.x - nx, b.y, b.z - nz, b.x + nx, b.y, b.z + nz);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: color, transparent: true, opacity: op, side: THREE.DoubleSide, depthTest: false, depthWrite: false }));
+    m.renderOrder = ro; forcesGroup.add(m);
+  }
+  ribbon(6.5, 0xffffff, 0.85, 9);
+  ribbon(4.2, 0x1f7fd6, 0.95, 10);
+  const mid = P[Math.floor(P.length * 0.62)];
+  const lab = hudTag(rv.name, '', 'line');
+  lab.userData.baseH = 22; lab.position.set(mid.x + 26, mid.y + 26, mid.z - 8);
+  lab.userData.anchor = lab.position.clone(); lab.userData.offList = [[0, 0]];
+  lab.userData.lod = 6000; lab.userData.pri = 5;
+  forcesGroup.add(lab); forceLabels.push(lab);
+  if (rv.ferry) {
+    const f = v3(rv.ferry[1], rv.ferry[2], y), gy = groundXZ(f.x, f.z, 4);
+    const d = glowDisc(0xffd27a, 20, 0.9); d.position.set(f.x, gy, f.z); forcesGroup.add(d);
+    const fl = hudTag(rv.ferry[0], '', 'fort');
+    fl.userData.baseH = 19; fl.position.set(f.x - 30, gy + 26, f.z + 14);
+    fl.userData.anchor = new THREE.Vector3(f.x, gy + 6, f.z); fl.userData.offList = [[-30, 14], [-30, -14]];
+    fl.userData.lod = 6000; fl.userData.pri = 4.8;
+    forcesGroup.add(fl); forceLabels.push(fl); attachLeaderLine(fl, 0xf0c46a);
+  }
+}
+/* 重要战斗地点符号：红色方框内交叉双线（示意图中的"#"） */
+function battleSprite() {
+  const cv = document.createElement('canvas'); cv.width = cv.height = 96;
+  const c = cv.getContext('2d');
+  c.fillStyle = 'rgba(255,250,240,0.92)'; c.fillRect(14, 14, 68, 68);
+  c.strokeStyle = '#b3261b'; c.lineWidth = 6; c.strokeRect(14, 14, 68, 68);
+  c.lineWidth = 7; c.beginPath();
+  [36, 60].forEach(function (k) { c.moveTo(k, 22); c.lineTo(k, 74); c.moveTo(22, k); c.lineTo(74, k); });
+  c.stroke();
+  const tex = new THREE.CanvasTexture(cv);
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
+  sp.renderOrder = 23; sp.userData.aspect = 1; sp.userData.baseH = 22; sp.userData.lod = 5200;
+  return sp;
 }
 
 function updateMarchArrows(now) {
@@ -1918,7 +2074,7 @@ function updateMarchArrows(now) {
     const g = Math.max(0, Math.min(1, (localEl - delay) / dur));
     u.uGrow.value = 1 - Math.pow(1 - g, 3);
     u.uTime.value = t;
-    u.uOpacity.value = m.side === 'ours' ? 0.92 : 0.9;
+    u.uOpacity.value = (m.side === 'ours' ? 0.92 : 0.9) * stepFade(m.arrow);
     if (m.replayT0 != null && localEl > dur + 0.35) m.replayT0 = null;
   });
   /* 部署点脉冲：仅被点中的部队 */
@@ -1958,14 +2114,28 @@ function updateMarchArrows(now) {
     m.sp.position.y = groundXZ(m.sp.position.x, m.sp.position.z, m.y) + m.sp.scale.y * 0.5 + Math.abs(Math.sin(step)) * 3.5;   // 贴地 + 步伐起伏
     m.sp.material.rotation = Math.sin(step) * 0.07;                                   // 摆臂摇身
     const fade = Math.min(1, u / 0.08, (1 - u) / 0.08);                              // 首尾淡入淡出
-    m.sp.material.opacity = appear * Math.max(0, fade);
+    m.sp.material.opacity = appear * Math.max(0, fade) * stepFade(m.sp);
   });
 }
 
-/* 全局/局部态势可见性总控 */
+/* 全局/局部态势可见性总控：全国/自由视角 vs 章节视角 图层分离
+   - 全国视角（intro/free）：显示全国线路与城市图标，不显示军事布防（forcesGroup）
+   - 章节视角（guided）：隐藏全国线路（routesGroup），军事布防仅在沙盘开关开启且已选中城市时显示 */
+function chapterIndexOfNode(nd) {
+  if (!nd) return -1;
+  for (let i = 0; i < CHAPTERS.length; i++) {
+    if (CHAPTERS[i].node === nd.name) return i;
+  }
+  return -1;
+}
+function refreshViewLayers() {
+  situationGroup.visible = false;   // 全局部署总览始终隐藏
+  const inChapter = state.mode === 'guided';
+  routesGroup.visible = !inChapter;
+  forcesGroup.visible = situationOn && inChapter && !!state.selected;
+}
 function refreshSituationVisibility() {
-  situationGroup.visible = false;   // 敌军部署只在点击城市后按史实呈现
-  forcesGroup.visible = situationOn && !!state.selected;
+  refreshViewLayers();
 }
 
 /* ==================== 十、相机飞行 ==================== */
@@ -1994,6 +2164,19 @@ function focusDistFor(lat, kmCm) {
   const unitsPerPx = (kmCm || FOCUS_KM_PER_CM) / PX_PER_CM / kmPerUnit(lat);
   const d = unitsPerPx * (canvas.clientHeight || window.innerHeight) / (2 * Math.tan(camera.fov * DEG / 2));
   return Math.max(controls.minDistance + 2, Math.min(controls.maxDistance - 2, d));
+}
+const NATIONAL_KM_PER_CM = 180;   // 全国视角：屏幕上 1 厘米 ≈ 实地 180 公里
+function nationalDist() {
+  return focusDistFor(latOfZ(HOME_TARGET.z), NATIONAL_KM_PER_CM);
+}
+/* 初始机位沿原全国视角方向，只改距离，使比例尺为 1 厘米 : 180 公里 */
+function placeNationalCamera() {
+  const dist = nationalDist();
+  const dir = new THREE.Vector3().subVectors(HOME_CAM, HOME_TARGET);
+  if (dir.lengthSq() < 1) dir.set(0, 1, 1);
+  dir.setLength(dist);
+  camera.position.copy(HOME_TARGET).add(dir);
+  controls.target.copy(HOME_TARGET);
 }
 
 let camAnim = null;
@@ -2186,6 +2369,8 @@ ROUTES.filter(function (r) { return SHOWN_ROUTE_IDS.indexOf(r.id) >= 0; }).forEa
   html += '<div class="lgrow"><span class="lgw red"><i style="width:8px;height:3px"></i><i style="width:8px;height:6px"></i><i style="width:8px;height:10px"></i></span><span>红色箭头＝红军进军，越粗兵力越多</span></div>';
   html += '<div class="lgrow"><span class="lgw blue"><i style="width:8px;height:3px"></i><i style="width:8px;height:6px"></i><i style="width:8px;height:10px"></i></span><span>蓝色发光箭头＝敌军阻击/追击，团→师→军渐粗</span></div>';
   html += '<div class="lgrow"><span class="lgdot" style="background:#e6c071;border-radius:50%"></span><span>流动光脉＝行进方向，曲线贴合地形逐路绘出</span></div>';
+  html += '<div class="lgrow"><span class="lgfac"><i style="background:#5aa6d6"></i><i style="background:#2f7fe0"></i><i style="background:#1d4f8f"></i><i style="background:#2f8f6a"></i></span><span>敌军派系：桂军／中央军／湘军／粤军</span></div>';
+  html += '<div class="lgrow"><span class="lgsq" style="background:#fffaf0;border:2px solid #b3261b"></span><span>红框＝重要战斗地点（阻击战）</span></div>';
   html += '<div class="lgrow"><span class="lgdef blue"></span><span>蓝色锯齿线＝国民党军封锁线/防线</span></div>';
   html += '<div class="lgrow"><span class="lgsq" style="background:#5b4632"></span><span>城垛＝重要城池　⊠＝敌军番号（川军/滇军/中央军…）</span></div>';
   html += '<div class="lgrow"><span class="lgdot" style="background:#9fe3ff;border-radius:50%;box-shadow:0 0 6px #4fb4ff"></span><span>蓝色光斑＝敌军部署点</span></div>';
@@ -2247,7 +2432,7 @@ $('btnSituation').addEventListener('click', function () {
   situationOn = !situationOn;
   if (situationOn && state.selected) buildCitySandtable(state.selected);
   else if (situationOn) refreshSituationVisibility();
-  else { situationGroup.visible = false; forcesGroup.visible = false; }
+  else { situationGroup.visible = false; forcesGroup.visible = false; refreshViewLayers(); }
   const b = $('btnSituation');
   b.textContent = '军事沙盘：' + (situationOn ? '开' : '关');
   b.classList.toggle('on', situationOn);
@@ -2291,7 +2476,7 @@ function updateTime(t) {
       if (state.mode === 'guided') {
         enterChapter(i);
       } else {
-        /* 自由探索：飞到该地并打开面板，不偷偷进入章节引导 */
+        /* 全国/自由探索：底部城市只放大地图并打开城市信息面板，不进入章节、不生成军事布防 */
         const node = byName[ch.node];
         if (!node) return;
         if (state.mode === 'intro') {
@@ -2794,13 +2979,54 @@ function deselect() {
   state.selected = null;
   panel.classList.remove('open');
   clearForces();
-  refreshSituationVisibility();   // 恢复全局部署总览
+  refreshViewLayers();
+}
+
+/* 分步讲解条（地图上浮层）：步骤按钮 + 当前步说明；切步时淡化旧步、镜头移到该步重点区域 */
+function sandStepFly(z, n) {
+  const st = z.steps[n - 1];
+  if (!st || !st.v) return;
+  const p = v3(st.v[0], st.v[1], sandBaseY);
+  const dist = focusDistFor(st.v[1], st.v[2]);
+  flyTo(viewCenterFor(p, dist), dist, (z.view && z.view.elev) || 60, 1100);
+}
+function renderStepBar(nd) {
+  const bar = $('stepBar');
+  if (!bar) return;
+  const z = state.mode === 'guided' && cityZone(nd);
+  if (!z || !z.steps) { bar.classList.add('hide'); bar.innerHTML = ''; document.body.classList.remove('has-steps'); return; }
+  const n = state.sandStep || 1, st = z.steps[n - 1];
+  let html = '<div class="st-tabs">';
+  z.steps.forEach(function (s, i) {
+    html += '<button type="button" class="st-tab' + (i + 1 === n ? ' on' : (i + 1 < n ? ' done' : '')) + '" data-step="' + (i + 1) + '">' +
+      '<b>' + (i + 1) + '</b><span>' + esc(s.title) + '</span></button>';
+  });
+  html += '</div><div class="st-cap"><span class="st-date">' + esc(st.t) + '</span>' + esc(st.text) + '</div>' +
+    '<div class="st-nav"><button type="button" class="btn" data-go="-1"' + (n > 1 ? '' : ' disabled') + '>← 上一步</button>' +
+    '<button type="button" class="btn primary" data-go="1"' + (n < z.steps.length ? '' : ' disabled') + '>' + (n < z.steps.length ? '下一步 →' : '本战役讲完') + '</button></div>';
+  bar.innerHTML = html;
+  bar.classList.remove('hide');
+  document.body.classList.add('has-steps');
+  bar.querySelectorAll('[data-step]').forEach(function (b) {
+    b.addEventListener('click', function () { setSandStep(nd, +b.dataset.step); });
+  });
+  bar.querySelectorAll('[data-go]').forEach(function (b) {
+    b.addEventListener('click', function () { setSandStep(nd, n + (+b.dataset.go)); });
+  });
+}
+function setSandStep(nd, n, noFly) {
+  const z = cityZone(nd);
+  if (!z || !z.steps) return;
+  state.sandStep = Math.max(1, Math.min(z.steps.length, n));
+  applySandStep();
+  renderStepBar(nd);
+  if (!noFly) sandStepFly(z, state.sandStep);
 }
 
 function selectNode(nd, opts) {
   opts = opts || {};
   state.selected = nd;
-  buildCitySandtable(nd);         // 该城军事沙盘：部署位置 + 进军方向
+  buildCitySandtable(nd);         // 章节中：该城军事沙盘（部署位置 + 进军方向）；全国视角不生成
   /* 切换/点选城市即自动显示作战部署与视频（无需再点「查看此地部署/视频」） */
   if (opts.skipPanel) {
     panel.classList.remove('open');
@@ -2808,8 +3034,12 @@ function selectNode(nd, opts) {
     renderPanel(nd);
   }
   /* 点击城市：镜头缩放至屏幕 1 厘米 ≈ 实地 18 公里，显示周边城市、主要山川河流 */
-  const dist = focusDistFor(nd.lat);
-  flyTo(viewCenterFor(nd.pos3, dist), dist, opts.elev || 52, opts.dur || 1400);
+  /* 战役有专门视窗（如湘江：覆盖全州—兴安—道县—通道）时，按其中心与比例取景 */
+  const zv = state.mode === 'guided' && cityZone(nd) && cityZone(nd).view;
+  renderStepBar(nd);
+  const fp = zv ? v3(zv.c[0], zv.c[1], nd.pos3.y) : nd.pos3;
+  const dist = focusDistFor(zv ? zv.c[1] : nd.lat, zv ? zv.km : undefined);
+  flyTo(viewCenterFor(fp, dist), dist, (zv && zv.elev) || opts.elev || 52, opts.dur || 1400);
   if (nd.dateT > state.t) updateTime(nd.dateT + 43200000);
 }
 /* 可视区居中：右侧城市面板、底部时间轴会遮住部分地图，把镜头目标向右/向下偏移，
@@ -2818,9 +3048,14 @@ function viewCenterFor(p, dist) {
   const W = window.innerWidth, H = window.innerHeight;
   const side = $('sideCol'), dock = $('dock');
   const sr = side ? side.getBoundingClientRect() : null, dr = dock ? dock.getBoundingClientRect() : null;
-  const right = sr && sr.width ? Math.max(0, W - sr.left) : 0;
-  const bottom = dr && dr.height ? Math.max(0, H - dr.top) : 0;
-  const top = 0;
+  /* 窄屏时侧栏为底部抽屉（占满宽度），不做水平偏移，改按其顶边做纵向偏移 */
+  const sideIsRight = sr && sr.width && sr.width < W * 0.6;
+  const right = sideIsRight ? Math.max(0, W - sr.left) : 0;
+  let bottom = dr && dr.height ? Math.max(0, H - dr.top) : 0;
+  if (sr && sr.width && !sideIsRight && sr.top > H * 0.35) bottom = Math.max(bottom, H - sr.top);
+  const sb = $('stepBar');
+  const sbr = sb && !sb.classList.contains('hide') ? sb.getBoundingClientRect() : null;
+  const top = sbr && sbr.width > W * 0.6 ? sbr.bottom : 0;   /* 窄屏步骤条在顶部 */
   const unitsPerPx = 2 * dist * Math.tan(camera.fov * DEG / 2) / (canvas.clientHeight || H);
   const dxPx = right / 2;                     // 可视区中心相对屏幕中心向左 right/2
   const dyPx = (bottom - top) / 2;            // 向上 bottom/2
@@ -2860,6 +3095,9 @@ function exitGuide() {
   document.body.classList.remove('guided');
   guideCard.classList.add('hide');
   geoNodes.forEach(function (b) { b.classList.remove('on', 'seen'); });
+  clearForces();
+  renderStepBar(null);
+  refreshViewLayers();   // 回到全国视角：恢复全国线路与城市图标，收起军事布防
 }
 
 function showGuideExitConfirm() {
@@ -2886,6 +3124,7 @@ function enterChapter(i) {
   const nd = byName[ch.node];
   updateTime(nd.dateT + 43200000);
   selectNode(nd, { elev: 50, dur: 1600 }); /* 切章即自动打开部署/视频面板 */
+  const stepped = !!(cityZone(nd) && cityZone(nd).steps);
   const hasPrev = i > 0, hasNext = i < CHAPTERS.length - 1;
   let html = '<div class="g-progress"><span>第 ' + (i + 1) + ' / ' + CHAPTERS.length + ' 章</span><span class="g-place">' + esc(nd.name) + ' · ' + esc(fmtDate(nd.dateT)) + '</span></div>';
   html += '<div class="g-title">' + esc(ch.title) + '</div>';
@@ -2899,7 +3138,9 @@ function enterChapter(i) {
   html += '<button id="gExit" class="g-close" title="退出章节" aria-label="退出章节课件">✕</button>';
   guideCard.innerHTML = html;
   guideCard.classList.remove('hide');
-  expandDrawer();
+  /* 分步战役在窄屏默认收起抽屉，把屏幕让给地图与步骤条 */
+  if (stepped && window.innerWidth < 1024) { const sc = $('sideCol'); if (sc) sc.classList.add('drawer-collapsed'); }
+  else expandDrawer();
   $('gExit').addEventListener('click', showGuideExitConfirm);
   if (hasPrev) $('gPrev').addEventListener('click', function () { enterChapter(i - 1); });
   if (hasNext) $('gNext').addEventListener('click', function () { enterChapter(i + 1); });
@@ -2915,19 +3156,22 @@ function resumeOrStartGuide() {
 }
 
 $('btnGuide').addEventListener('click', function () { resumeOrStartGuide(); });
-$('btnIntroGuide').addEventListener('click', function () { resumeOrStartGuide(); });
-$('btnIntroFree').addEventListener('click', function () {
+function startNational() {
   intro.classList.add('hide');
   state.mode = 'free';
   updateTime(T1);
-  flyTo(HOME_TARGET, 7400, 40, 1600);
-});
+  flyTo(HOME_TARGET, nationalDist(), 40, 1600);
+}
+$('btnIntroGuide').addEventListener('click', startNational);
+$('btnIntroFree').addEventListener('click', startNational);
 
 /* 复位 */
 $('btnReset').addEventListener('click', function () {
   if (state.mode === 'guided') exitGuide();
   deselect();
-  flyTo(HOME_TARGET, 7400, 40, 1600);
+  updateTime(T1);   /* 复位全国视角：时间轴回到全程，显示完整长征线路与沿线图标 */
+  refreshViewLayers();
+  flyTo(HOME_TARGET, nationalDist(), 40, 1600);
 });
 
 /* ==================== 十五、拾取交互 ==================== */
@@ -2951,6 +3195,8 @@ function pick(e) {
   const hits = raycaster.intersectObjects(targets, false);
   for (let i = 0; i < hits.length; i++) {
     const o = hits[i].object;
+    /* 跳过当前不可见的标注（如被 LOD/避让隐藏的地名牌），否则透明的隐藏标注会抢走点击 */
+    if (!o.visible) continue;
     if (o.userData.node) return o.userData.node;
   }
   return null;
@@ -2963,10 +3209,20 @@ canvas.addEventListener('pointerup', function (e) {
   const dx = e.clientX - downX, dy = e.clientY - downY;
   if (Math.sqrt(dx * dx + dy * dy) > 7 || performance.now() - downT > 600) return;
   const nd = pick(e);
-  if (nd) {
-    /* 引导模式：单击城市只选中，不退出章节 */
-    selectNode(nd, { forcePanel: true }); /* 自由/引导均自动显示部署与视频 */
+  if (!nd) return;
+  const ci = chapterIndexOfNode(nd);
+  if (ci >= 0) {
+    /* 地图上点击章节城市/城市图标：进入（或切换到）该章，章内显示军事布防、隐藏全国线路 */
+    if (state.mode === 'guided') enterChapter(ci);
+    else enterGuide(ci);
+    return;
   }
+  /* 非章节节点：只放大/选中并打开城市信息，不进入章节、不生成军事布防 */
+  if (state.mode === 'intro') {
+    intro.classList.add('hide');
+    state.mode = 'free';
+  }
+  selectNode(nd, { forcePanel: true });
 });
 canvas.addEventListener('pointermove', function (e) {
   const nd = pick(e);
@@ -3158,6 +3414,18 @@ function expandDrawer() {
 function toggleDrawer() {
   const side = $('sideCol');
   if (side) side.classList.toggle('drawer-collapsed');
+  /* 抽屉展开/收起后，地图可视区变化：等动画结束重新居中 */
+  setTimeout(recenterSelected, 320);
+}
+function recenterSelected() {
+  const nd = state.selected;
+  if (!nd) return;
+  const z = state.mode === 'guided' && cityZone(nd);
+  if (z && z.steps && state.sandStep) { sandStepFly(z, state.sandStep); return; }
+  const zv = z && z.view;
+  const fp = zv ? v3(zv.c[0], zv.c[1], nd.pos3.y) : nd.pos3;
+  const dist = camera.position.distanceTo(controls.target);
+  flyTo(viewCenterFor(fp, dist), dist, (zv && zv.elev) || 52, 700);
 }
 (function bindChromeUi() {
   const menu = $('btnMenu'), ctrl = $('ctrl');
@@ -3231,8 +3499,10 @@ window.addEventListener('resize', resize);
   bind();
 })();
 resize();
+placeNationalCamera();   // 初始全国视角比例 1 厘米 : 180 公里
 
 updateTime(T1);
+refreshViewLayers();   // 初始全国视角：显示全国线路，隐藏军事布防
 
 /* 深链参数: ?view=free | ?view=guide&chapter=3 | ?node=遵义 */
 (function initFromURL() {
@@ -3242,16 +3512,21 @@ updateTime(T1);
   const ch = parseInt(q.get('chapter'), 10);
   if (nodeName && byName[nodeName]) {
     intro.classList.add('hide');
-    state.mode = 'free';
-    updateTime(T1);
-    selectNode(byName[nodeName], { dur: 1200 });
+    const dci = chapterIndexOfNode(byName[nodeName]);
+    if (dci >= 0) {
+      enterGuide(dci);          // 章节城市：直接进入该章
+    } else {
+      state.mode = 'free';
+      updateTime(T1);
+      selectNode(byName[nodeName], { dur: 1200 });   // 非章节节点：全国视角放大
+    }
   } else if (view === 'guide') {
     enterGuide(isNaN(ch) ? 0 : Math.max(0, Math.min(CHAPTERS.length - 1, ch - 1)));
   } else if (view === 'free') {
     intro.classList.add('hide');
     state.mode = 'free';
     updateTime(T1);
-    flyTo(HOME_TARGET, 7400, 40, 1200);
+    flyTo(HOME_TARGET, nationalDist(), 40, 1200);
   }
 })();
 
@@ -3267,7 +3542,7 @@ function hudBlockers(now) {
   if (now - hudRectT < 300) return hudRects;
   hudRectT = now;
   hudRects = [];
-  ['legend', 'titleBox', 'ctrl', 'guideCard', 'panel', 'dock', 'scaleBar'].forEach(function (id) {
+  ['legend', 'titleBox', 'ctrl', 'guideCard', 'panel', 'dock', 'scaleBar', 'stepBar', 'drawerHandle'].forEach(function (id) {
     const el = $(id);
     if (!el || el.offsetParent === null) return;
     const cs = getComputedStyle(el);
@@ -3362,7 +3637,9 @@ function frame(now) {
       }
     } else {
     const lodOK = dist < nd.label.userData.lod || nd === state.selected || nd === state.hover;
-    if (vis && lodOK) {
+    /* 全国视角（intro/free）不显示白色城市名称牌；章节中保留 */
+    const nationalView = state.mode !== 'guided';
+    if (!nationalView && vis && lodOK) {
       const p = _projV.copy(nd.label.position).project(camera);
       if (p.z < 1 && Math.abs(p.x) < 1.25 && Math.abs(p.y) < 1.25) {
         const s = Math.max(0.5, Math.min(3.2, dist / REF_DIST));
@@ -3410,7 +3687,7 @@ function frame(now) {
   forceLabels.slice().sort(function (a, b) { return (b.userData.pri || 0) - (a.userData.pri || 0); }).forEach(function (sp) {
     const anchor = sp.userData.anchor || sp.position;
     const dist = camPos.distanceTo(anchor);
-    sp.visible = forcesGroup.visible && dist < (sp.userData.lod || 4000);
+    sp.visible = forcesGroup.visible && dist < (sp.userData.lod || 4000) && !sp.userData.stepHidden;
     if (!sp.visible) {
       if (sp.userData.leader) sp.userData.leader.visible = false;
       return;
