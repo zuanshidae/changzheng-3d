@@ -60,6 +60,7 @@
 
   /* ---- 标题与印章 ---- */
   #titleBox {
+    transform: scale(0.5); transform-origin: top left;
     position: absolute; top: 16px; left: 24px; pointer-events: none;
     padding: 10px 16px 11px; border-radius: 2px;
     background: linear-gradient(180deg, rgba(247,238,216,0.94), rgba(238,225,196,0.86));
@@ -68,7 +69,7 @@
   }
   .title-line { display: flex; align-items: center; gap: 16px; }
   #titleBox h1 {
-    font-family: "毛泽东字体", "Mao Zedong", "方正字迹-毛泽东简体", "MaoZeDong", "Xingkai SC", "STXingkai", "华文行楷", "STKaiti", cursive;
+    font-family: "Songti SC", "SimSun", "宋体", "STSong", "Noto Serif CJK SC", serif;
     font-size: 36px; letter-spacing: 4px; color: #c0281c; font-weight: 400;
     white-space: nowrap;
     text-shadow: 0 1px 0 rgba(255,248,225,0.8);
@@ -411,6 +412,42 @@
   .vm-item { text-align: left; border: 1px solid rgba(200,170,110,0.3); background: rgba(0,0,0,0.2); color: #ded1b2; font-size: 12px; padding: 5px 8px; cursor: pointer; font-family: inherit; }
   .vm-item.on, .vm-item:hover { border-color: #e9c877; color: #f4d99a; }
 
+  /* ---- 全国视角：城市视频缩略图 + 引线 ---- */
+  #vthumbs { position: absolute; inset: 0; pointer-events: none; display: none; z-index: 4; }
+  #vthumbs.on { display: block; }
+  #vthumbs .vt-lines { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  #vthumbs line { stroke: #a3271b; stroke-width: 1.4; stroke-dasharray: 4 3; opacity: 0.85; }
+  #vthumbs circle { fill: #f4d99a; stroke: #a3271b; stroke-width: 1.4; }
+  .vt-card {
+    position: absolute; left: 0; top: 0; pointer-events: auto; cursor: pointer;
+    padding: 3px; background: #f3e6c6; border: 1px solid #8c6a2c; border-bottom: 2px solid #a3271b;
+    box-shadow: 0 3px 10px rgba(40,24,8,0.4); font-family: "STKaiti","Kaiti SC",serif; color: #3a2614;
+    transition: box-shadow .2s, filter .2s;
+  }
+  .vt-card:hover { box-shadow: 0 0 0 3px rgba(244,217,154,0.55), 0 4px 14px rgba(40,24,8,0.5); filter: brightness(1.05); z-index: 2; }
+  .vt-img { position: relative; display: block; aspect-ratio: 16 / 10; background: #2a1d10; overflow: hidden; }
+  .vt-img img { width: 100%; height: 100%; object-fit: cover; display: block; filter: sepia(0.25); }
+  .vt-play {
+    position: absolute; left: 50%; top: 50%; width: 26px; height: 26px; margin: -13px 0 0 -13px;
+    border-radius: 50%; background: rgba(163,39,27,0.92); border: 1.5px solid #f4d99a;
+    box-shadow: 0 1px 6px rgba(0,0,0,0.5);
+  }
+  .vt-play::after {
+    content: ""; position: absolute; left: 9px; top: 6.5px;
+    border-left: 9px solid #f8e7c2; border-top: 5.5px solid transparent; border-bottom: 5.5px solid transparent;
+  }
+  .vt-img em {
+    position: absolute; right: 3px; top: 3px; font-style: normal; font-size: 10px; line-height: 14px;
+    padding: 0 4px; background: rgba(20,12,6,0.75); color: #f4d99a; border-radius: 7px;
+  }
+  .vt-cap { display: block; text-align: center; font-size: 12px; letter-spacing: 1px; line-height: 16px; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  @media (max-width: 719px) {
+    .vt-card { padding: 2px; }
+    .vt-play { width: 18px; height: 18px; margin: -9px 0 0 -9px; }
+    .vt-play::after { left: 6px; top: 4.5px; border-left-width: 6px; border-top-width: 4px; border-bottom-width: 4px; }
+    .vt-cap { font-size: 10px; line-height: 13px; letter-spacing: 0; }
+  }
+
   /* ---- 作战态势 · 军事沙盘卡片 ---- */
   .sb-maphead {
     display: flex; justify-content: space-between; gap: 6px; font-size: 10.5px;
@@ -720,6 +757,10 @@
     body.has-steps #btnMenu { top: auto; bottom: 150px; right: 10px; }
     body.has-steps #ctrl { top: auto; bottom: 190px; }
   }
+#introFilm { width:min(880px,92vw); border:0; border-radius:8px; padding:12px; background:#241c18; color:white; }
+  #introFilm::backdrop { background:rgba(0,0,0,.78); }
+  #introFilm header { display:flex; align-items:center; justify-content:space-between; margin-bottom:8px; }
+  #introFilm video { display:block; width:100%; max-height:72vh; background:black; }
 </style>
 </head>
 <body>
@@ -819,6 +860,10 @@
     </div>
   </div>
 
+  <dialog id="introFilm" aria-labelledby="introFilmTitle">
+    <header><strong id="introFilmTitle">自由探索</strong><button class="btn" id="closeIntroFilm" type="button">关闭</button></header>
+    <video controls playsinline preload="none" src="assets/media/free-explore.mp4"></video>
+  </dialog>
   <div id="tooltip"></div>
 </div>
 
@@ -831,6 +876,7 @@
 <script src="data/geo.js"></script>
 <script src="data/battle.js"></script>
 <script src="data/videos.js"></script>
+<script src="data/chapter_terrain.js"></script>
 <script src="src/app.js"></script>
 </body>
 </html>
