@@ -3,7 +3,7 @@
    页面启动时请求 /videos/index.json 取文件列表，再用下表把标题关键词映射到节点名。
    新增视频：放进目录即可；若标题里出现下表任一关键词，就会自动挂到对应城市。 */
 const VIDEO_KEYWORDS = [
-  { kw: ['会师', '吴起'],                        nodes: ['吴起镇', '懋功（小金）'] },
+  { kw: ['会师', '吴起', '会宁', '三大主力'],                        nodes: ['吴起镇', '懋功（小金）'] },
   { kw: ['松潘草地', '草地', '沼泽', '泥'],       nodes: ['松潘草地', '毛儿盖', '巴西'] },
   { kw: ['夹金', '雪山'],                                nodes: ['夹金山', '懋功（小金）'] },
   { kw: ['泸定', '铁索', '22名勇士', '二十二勇士', '勇攀'], nodes: ['泸定桥'] },
@@ -25,6 +25,9 @@ function videosForNode(name, files) {
   const out = [];
   (files || []).forEach(function (f) {
     const t = videoTitle(f);
+    if (name === '二郎滩' && t.startsWith('老蒋40万大军')) return;
+    // 会宁三大主力会师不是达维桥会师；仅排除该片在达维桥的入口。
+    if (name === '懋功（小金）' && t === '第一视角体验长征 · 1936年10月，红军三大主力先后在甘肃会宁和') return;
     let score = 0;
     VIDEO_KEYWORDS.forEach(function (g) {
       if (g.nodes.indexOf(name) < 0) return;
