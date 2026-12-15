@@ -347,8 +347,22 @@ function elevRGB(h) {
 
 const canvas = document.getElementById('stage');
 let renderer;
+/* 低配置电脑自适应画质：
+   perfLevel 0 保持原画质；1 像素密度上限 1.5；2 像素密度上限 1；3 再关闭阴影。
+   只在实际帧耗时持续偏高时逐级下调，流畅的电脑始终是 0，画面与原来完全一致。
+   下调结果记在本机，下次打开直接从该档开始，避免开头一段卡顿。 */
+const PERF_LS_KEY = 'changzheng-perf-level';
+let perfLevel = 0;
+try { perfLevel = Math.max(0, Math.min(3, parseInt(localStorage.getItem(PERF_LS_KEY), 10) || 0)); } catch (e) {}
+function perfPixelRatio() {
+  const dpr = window.devicePixelRatio || 1;
+  if (perfLevel >= 2) return Math.min(dpr, 1);
+  if (perfLevel >= 1) return Math.min(dpr, 1.5);
+  return dpr;
+}
 try {
-  renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true });
+  /* 抗锯齿只能在创建时决定：上次已判定需要降低画质时关闭 */
+  renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: perfLevel < 2 });
 } catch (e) {
   document.getElementById('webglFail').style.display = 'flex';
   return;
@@ -356,13 +370,13 @@ try {
 /* 画布绘制缓冲区必须始终等于「CSS 尺寸 × 当前 devicePixelRatio」= 屏幕物理像素，
    否则浏览器缩放后画布被拉伸，地图发虚、出现像素块。dpr 会随浏览器页面缩放、
    窗口跨不同 DPI 屏幕移动而改变，因此不能只在初始化算一次（见 syncCanvasDpr）。 */
-let appliedDpr = window.devicePixelRatio || 1;
+let appliedDpr = perfPixelRatio();
 renderer.setPixelRatio(appliedDpr);
 
 /* dpr 变化时重建绘制缓冲区：innerWidth × dpr 在页面缩放中恒定等于屏幕物理像素数，
    所以按真实 dpr（不做上限截断）同步既能 1:1 清晰，又不会让画布变大、加重渲染负担。 */
 function syncCanvasDpr() {
-  const dpr = window.devicePixelRatio || 1;
+  const dpr = perfPixelRatio();
   if (Math.abs(dpr - appliedDpr) < 0.001) return false;
   appliedDpr = dpr;
   renderer.setPixelRatio(dpr);
@@ -370,8 +384,37 @@ function syncCanvasDpr() {
   syncNationalBgResolution();
   return true;
 }
-renderer.shadowMap.enabled = true;
+renderer.shadowMap.enabled = perfLevel < 3;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+function applyPerfLevel(level) {
+  perfLevel = level;
+  try { localStorage.setItem(PERF_LS_KEY, String(perfLevel)); } catch (e) {}
+  const dpr = perfPixelRatio();
+  if (Math.abs(dpr - appliedDpr) >= 0.001) {
+    appliedDpr = dpr;
+    renderer.setPixelRatio(dpr);
+    renderer.setSize(window.innerWidth, window.innerHeight, false);
+  }
+  const shadows = perfLevel < 3;
+  if (renderer.shadowMap.enabled !== shadows) {
+    renderer.shadowMap.enabled = shadows;
+    scene.traverse(function (o) {
+      if (o.material) {
+        (Array.isArray(o.material) ? o.material : [o.material]).forEach(function (m) { m.needsUpdate = true; });
+      }
+    });
+  }
+  if (typeof syncNationalBgResolution === 'function') syncNationalBgResolution();
+}
+function nextPerfLevel() {
+  const dpr = window.devicePixelRatio || 1;
+  /* 屏幕本身像素密度不高时，降低像素密度没有收益，直接跳过该档 */
+  if (perfLevel < 1 && dpr > 1.5) return 1;
+  if (perfLevel < 2 && dpr > 1.05) return 2;
+  if (perfLevel < 3) return 3;
+  return perfLevel;
+}
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0xe6dcc2);
@@ -3881,11 +3924,45 @@ function resizeTubeRadius(k) {
   });
 }
 
+/* 统计实际渲染帧的间隔与主线程耗时。连续约 2 秒偏慢才降一档，并留出冷却时间，
+   避免偶发的一次卡顿（如首次进入章节加载地形）就改变画质。 */
+let perfPrevFrame = 0, perfGaps = [], perfWork = [], perfWarmUntil = 0, perfCooldownUntil = 0, perfWorkCollect = false, perfNeed = 60;
+function notePerfFrame(now) {
+  if (!perfWarmUntil) perfWarmUntil = now + 3000;          // 启动阶段的加载耗时不计入
+  if (perfPrevFrame) {
+    const gap = now - perfPrevFrame;
+    if (now > perfWarmUntil && now > perfCooldownUntil && gap < 4000 && perfLevel < 3) {
+      perfGaps.push(gap);
+      if (perfGaps.length >= perfNeed) {
+        const gaps = perfGaps.slice().sort(function (a, b) { return a - b; });
+        const work = perfWork.slice().sort(function (a, b) { return a - b; });
+        const medGap = gaps[Math.floor(gaps.length / 2)];
+        const medWork = work.length ? work[Math.floor(work.length / 2)] : 0;
+        const n = perfGaps.length;
+        perfGaps = []; perfWork = [];
+        perfNeed = Math.max(20, Math.min(60, Math.round(2000 / Math.max(16, medGap))));
+        void n;
+        /* 限帧后正常间隔约 33ms；中位间隔超过 45ms（约低于 22fps）或单帧主线程超过 20ms 视为吃力 */
+        if (medGap > 45 || medWork > 20) {
+          const next = nextPerfLevel();
+          if (next !== perfLevel) applyPerfLevel(next);
+          perfCooldownUntil = now + 2500;
+        }
+      }
+    } else if (gap >= 4000) {
+      perfGaps = []; perfWork = [];
+    }
+  }
+  perfPrevFrame = now;
+  perfWorkCollect = perfGaps.length > 0 && perfGaps.length <= 60;
+}
 function frame(now) {
   requestAnimationFrame(frame);
-  if (document.hidden) { lastRender = now; return; }      // 后台标签页不渲染
+  const perfStart = performance.now();
+  if (document.hidden) { lastRender = now; perfPrevFrame = 0; return; }      // 后台标签页不渲染
   if (now - lastRender < MIN_FRAME_MS) return;            // 限帧：降低持续 CPU/GPU 占用
   lastRender = now;
+  notePerfFrame(now);
   tickCamAnim(now);
 
   /* 路线 / 节点粗细随镜头距离自适应（屏幕宽度近似恒定） */
@@ -4085,6 +4162,7 @@ function frame(now) {
   controls.update();
   renderer.render(scene, camera);
   updateVideoThumbs(now);
+  if (perfWorkCollect) perfWork.push(performance.now() - perfStart);
 }
 requestAnimationFrame(frame);
 
