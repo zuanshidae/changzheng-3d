@@ -761,6 +761,33 @@
   #introFilm::backdrop { background:rgba(0,0,0,.78); }
   #introFilm header { display:flex; align-items:center; justify-content:space-between; margin-bottom:8px; }
   #introFilm video { display:block; width:100%; max-height:72vh; background:black; }
+  /* ---- 邀请码弹窗（开始征途） ---- */
+  #inviteGate {
+    position: fixed; inset: 0; margin: auto; height: fit-content;
+    width: min(400px, calc(100vw - 32px)); padding: 0; border: 1px solid rgba(212,170,96,0.55); border-radius: 2px;
+    background: radial-gradient(ellipse at 50% 30%, #5a2118 0%, #33160f 60%, #200d08 100%);
+    color: #f0e9dc; box-shadow: 0 18px 60px rgba(0,0,0,0.6);
+  }
+  #inviteGate::backdrop { background: rgba(12,5,3,0.72); }
+  #inviteGate .invite-box { position: relative; margin: 8px; padding: 28px 26px 24px; border: 1px solid rgba(212,170,96,0.30); text-align: center; }
+  #inviteGate .invite-kicker { font-size: 12px; letter-spacing: 6px; color: #c9a35a; margin-bottom: 10px; }
+  #inviteGate h2 { margin: 0 0 8px; font-family: "Songti SC", "STSong", serif; font-size: 24px; letter-spacing: 6px; text-indent: 6px; color: #f2d38a; font-weight: normal; }
+  #inviteGate .invite-tip { margin: 0 0 18px; font-size: 12.5px; color: #d4c19a; letter-spacing: 1px; }
+  #inviteGate input {
+    display: block; width: 100%; box-sizing: border-box; padding: 11px 12px; text-align: center;
+    font-size: 22px; letter-spacing: 8px; text-transform: uppercase; font-family: inherit;
+    color: #f8ecd2; background: rgba(0,0,0,0.28); border: 1px solid rgba(233,200,119,0.55); border-radius: 2px; outline: none;
+  }
+  #inviteGate input:focus { border-color: #e9c877; box-shadow: 0 0 0 2px rgba(233,200,119,0.18); }
+  #inviteGate input.bad { border-color: #e0644f; }
+  #inviteGate .invite-err { min-height: 20px; margin: 8px 0 10px; font-size: 13px; color: #f0a08c; letter-spacing: 1px; }
+  #inviteGate .invite-actions { display: flex; gap: 14px; justify-content: center; }
+  #inviteGate .invite-actions .btn {
+    background: rgba(255,255,255,0.05); border: 1px solid rgba(233,200,119,0.55); color: #f0e9dc;
+    padding: 9px 30px; border-radius: 2px; font-size: 14px; letter-spacing: 4px; box-shadow: none;
+  }
+  #inviteGate .invite-actions .btn.primary { background: #a3271b; border-color: #d8a15a; }
+  #inviteGate .invite-actions .btn:disabled { opacity: 0.6; cursor: default; }
 </style>
 </head>
 <body>
@@ -863,6 +890,19 @@
   <dialog id="introFilm" aria-labelledby="introFilmTitle">
     <header><strong id="introFilmTitle">自由探索</strong><button class="btn" id="closeIntroFilm" type="button">关闭</button></header>
     <video controls playsinline preload="none" src="assets/media/free-explore.mp4"></video>
+  </dialog>
+  <dialog id="inviteGate" aria-labelledby="inviteTitle">
+    <form class="invite-box" id="inviteForm" novalidate>
+      <div class="invite-kicker">授权访问</div>
+      <h2 id="inviteTitle">请输入邀请码</h2>
+      <p class="invite-tip">进入「开始征途」需要邀请码</p>
+      <input id="inviteInput" type="text" maxlength="32" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="邀请码" placeholder="6 位邀请码">
+      <div class="invite-err" id="inviteErr" role="alert" aria-live="polite"></div>
+      <div class="invite-actions">
+        <button class="btn" id="inviteCancel" type="button">取消</button>
+        <button class="btn primary" id="inviteOk" type="submit">确认</button>
+      </div>
+    </form>
   </dialog>
   <div id="tooltip"></div>
 </div>

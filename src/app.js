@@ -3500,7 +3500,219 @@ function startNational() {
   updateTime(T1);
   flyTo(HOME_TARGET, nationalDist(), 40, 1600);
 }
-$('btnIntroGuide').addEventListener('click', startNational);
+/* ==================== 邀请码（开始征途） ====================
+   静态网页上的简单门槛：前端只保存 100 个邀请码的 SHA-256 哈希，不保存明文。
+   输入去掉首尾空格并转为大写后计算哈希比对；通过后用 localStorage 记住本浏览器已授权。 */
+const INVITE_HASHES = [
+    '0324fd40259463f216c13609458dc3c800f7bc392e67c772a24fc84d1fe7ebfb',
+    '0513dc6ee1a5a79b51a49f6087eff9d8a279805fc3d42d61737ada130c72190e',
+    '06afd8c5d980a5a5187c05b05310fab177937a43ad0bc4fc655be3273cc3a07d',
+    '098c36026182bce0a31f97ac36a57423a464ea199813f884970475a1539de305',
+    '0acd8bee5b095ac4bb5bcf737abfabe8eeea0590920fb37e4a80c229b7f46daf',
+    '0cd40917775ea18892cf192e9853939f6cd94e12cb2b772989083c157c345bd1',
+    '0e8c7fbfeb09fb4c95e305d97118fd1b04add5f0db29f571a10de9c74f83a525',
+    '11323747ace9f844e6b05d8bd101df8bec150ec013271cc84d13a2252efe2169',
+    '1c001ab89284f5ec07d7722bbace60c2e262c46b9cd5d54542ca8b0727287dab',
+    '1c0c6e61227d77c1547bdee37d78ad7c184e98c846df4b502733a8910c115b8b',
+    '1c587374c2df5150656b46b16916b4da3ad65449c90a3ad69ac64157986d090b',
+    '1e439f0cb1c9ac64e14d9c778ddfb62e62f468494c00451a877137cbc62ce558',
+    '1e81941e1521c7560bcb8c31a1b58375005ffaf75d1e4612fcc6ce2bac525545',
+    '2151e28642b0429fa5c181513ffbfd3332914a8ee2db90c06522a305b139ae27',
+    '276c0eb8c6a7cd8c3571510e01e07c739bcaeafa43f276c9457415a0588d7343',
+    '28850c64df2869275674881efb5f9459ee5dc904c09d2f5cb63bec6e11aaa7b5',
+    '290889b6a9844b82ba2e42065b4d2a80aaace454e1f43ab9b4db2e5dab0aa047',
+    '2bfc30c16dab3da8f46e37655ceab86046a711a6e1502e085d883466177bcc95',
+    '2c2c3a339953d8ff9d4ad889fa651866a945fbafcb39459e81094bb51cae81b8',
+    '2c99686d4d99667dc6544c92852f92f978f968f0c45f24663aa0a9ba322bab06',
+    '2d44abffb1af2238d8a89439910e01085e6c876f52e756d02906ce71c60bf84a',
+    '2e0bdf1b47859c9bf93f1215da8188bd1d041feb98fcd86c3dbfb33baa7b4638',
+    '2f81afa17577dd40d58c721ccacaf864a4ca6a51541e28f671960142f0ca8c7c',
+    '3379cf45d3702236ab613e8d29611efa1d2191f6a0ce0eb13f6ff23261105e5d',
+    '349d5feb8c29861470e835d4718ff3447ee2e95580afe5c21346fb4f3040c7ea',
+    '37f4ffbf8e6dc1482b5596f45c398c4b28f633c70748a6fe6d9db4c3df60ffb4',
+    '380520526acf52b21a85f261c7098f6daa1c8402b4c6ec5ec8e0734438c07b4a',
+    '3a04b814d996f7f316b2610cf0fe0484edcefd7c6d7bced62d44b59b49f0e336',
+    '3c990f10bcc4b596c97a1cce4b49bff3e540c460a1f306eb5725a3d441629a09',
+    '408d0f8dc87a498c78c1888faf3dcf50b33eeeac96a474eaa95ef1303c7556b0',
+    '41b6bb611595c78c8e1d6dfdea7e087a242dbc307e6b98a14ad3fca9ffe9b607',
+    '438c31035c3fd403b629dd9131d5ef040873f995e40424310fc4e05d382e9d4a',
+    '473da22d93890736d6ac36ef02dcd3ac303c0326c311e98eefa4ee3b646b7f08',
+    '47db14a7115393bc749351c81b0d37edcf4ae238df7aa3eeac2c902095b44e34',
+    '4ad114a04d9080521d263cd9495ad6411fbdd3cb3bcb139f97df514adbe4a939',
+    '4d71d1d4d7aca1eae0f566c8724b6251d4a2115dec6c5533c9561dcf96f6a842',
+    '4de9a986601e4758655de266b226be12a3223344d6c329e49c07bc1b7d1efbd6',
+    '4e9674a970dacebe364ddd1df60d420586e83bd09cbd8f58df141716c701562f',
+    '549cc0c29f5840d7d0cbfc4ef6e45a69c3a3819a7a4df6921dde231418da523d',
+    '56ef66ded5eaa693a43114a5fa7680c0464736cd08cee255b716d8628edfb80f',
+    '576e76ba99ccd953917d49aa276d8b3e7826a5b8a56807383a10da05c7e49591',
+    '5c0fb18ee6e719d07da8c6aca2714a94f08e84e2adc78f3baa9f74590def7be8',
+    '6172c6b8452a32d59c0f3b114f39c833f52a1ae990f9ba810d6268ab01ed6d05',
+    '6403c643de05c32cea1713e834f64ca57b61d7d0d3c79bb0deb009b8eeda241a',
+    '649f1c62e2a818a63d385d8ee03f56a6b013a2d220c5608b97efd2584fc2b89f',
+    '6854efad9e8e3937ef4d6e771d640e2010a660a45038fa84444e975c95f77c8f',
+    '6c0a3eddca39cdaaa26113160ba086ff79968651a7fc569acce8de962f5babed',
+    '6ca3b78949abf6ec1eb9aab8f2aac12c226a14a0ade10ccbc041340a27c57134',
+    '746d33efb1384939c4cfc63cfe53d443500b37577e38abde2f1fa40d2b7653bd',
+    '75524a512c70a476a8433b94ff5c923d47dcdd4e36df9fce375fe708de19ada2',
+    '75c18b7e43717432fefcfa5e9db71175e60216be316badbf7a6fc9d0884a9f9c',
+    '79ec1fa562e8b599fde4d21235e14fb7cb61552f15277cc057f49ef3d0376164',
+    '7d41656773d82e18d10439ff86405702f13d06f9adebcda9f801cbcb053fd8aa',
+    '7e6347ee1c135635282a915640335631bc9f97fa79deba133c76ea81db45d35b',
+    '81555acb74e8017d02300c4cc4219b105dd58c9717f6ed23c90a3a15f778d940',
+    '8556b91cbfd07de467bb0c66ab6650350c0f87c162dd4b41285c1bfe51d94874',
+    '88310649a2e4cda67fcc287aa87965e85919801a3ecd758e1b3e80bfb400992e',
+    '8f0135f4b82640be4aca19fd801e55489986956cc6595c30d1c9d115e2d32131',
+    '8fdc0806426b00f25807ad1bb304cec0e72389dd55f2b5bbfb5748db33e88d78',
+    '9302a7dd969f0b90afef5f01720f3c4ac59a4596a894b38c3a94a44943e38421',
+    '94ebe649f1239274ee4e172d2ae45a01f031d2ef9f390c5e978c8e0096e5743d',
+    '9db4cfab006987a996552c01e68e291c03adb21c67289443cbb7ede43a90d42f',
+    'a1001a090dee11c3155c0c5708457bab5c791da0ca4da096eae6d04011fbba51',
+    'a291fb9b6bce4e5d372fb1bfd657de338c0304edcfff1b6e7721a6d6ae0ab44d',
+    'a3fff568e4403357cdafda9b33b2960ec84953e5bb77fe3e9c03e9022046505c',
+    'a4dd85e3ef69cc9fe25c009bc6c0cc98b7b814a1eef94f54037f9af0794ee3ab',
+    'a6eeb230493a3c3f645957fcb6d629468d2fc96219c0211cd9d0e956a7974dd1',
+    'ae1db32e963e50d7ecad3358cf9edb2e241f1f4a090fd8d393c1049e977aca8c',
+    'b7dd91cf73d9712102894c12e498c9f7a7a64b3b67a5085a80f2fd315705f1d3',
+    'b83ab0381ccb630b66ca01dd509b0b7d291e0adde8883082bd19cfed37bf1e08',
+    'bb09adecf454e1f03eab71c5cbebe039ad5f77bca5cf9147734c82737190a289',
+    'bb693c459df53c9d771f929672c144c3d95583070d048d92cb7622e926667a42',
+    'bc20dd1d01d716956340eef19a5665b4d53175943bb27bc331ce61fdc0cde044',
+    'c2803458dd8e9597f80ec6f4c366872d3f520cfdcb5d04cb11c331a43b5762e8',
+    'c5a67af6526ee01b49d76dd5fe13aaf1809805432e8986fd0003a99c0d3a0cb1',
+    'c5e879df03012dac03e375581638191158c05cb1f28e89c3f0b58608190d894c',
+    'caaa7d8757f71042c851571bd6916108b35d69c47149c0ca25d10dcf000eb208',
+    'cab29dcac0d87f810aa3f257cf0df3a5389129846d4820aaaf9a6b9beb7c24ed',
+    'cb0315bcc6803e0a70ee65de4691c768603ae44bd4cfe576aba16e9f8e9f8df9',
+    'ccb3a5e88ed2126362278d5e789e3f4738ce56b57c431af8abf9e89f49b0c16d',
+    'd0675d04d4a72f4fd68daa31e324e7870c41a565819829063f33385e51afccc9',
+    'd5c8e2cf544ccbaa0d813e6770c370b04df9292ceefdae1331ede43cda42b1ec',
+    'd63df491a1133bd17878ac816d3cd1b36dc95bf6941a807e8e96f571e52fb042',
+    'dbfd9154747271f52f231b74e08fb6e0f76b5645c51266e570b31ccde96ca774',
+    'dc4686f56e6e475743da9ea048b3e4bac872dc7dd5a15b3d4f257ba75dbdbd0d',
+    'dcb9ccab2a19d858f798b8611e63dfa1b39d2c5b2aad788e2b1a48560e9be870',
+    'de33bfdfa7bdda35e347a66c24b3e78a37eb5b57fc6aeb3a8d30b9fc7140b30b',
+    'deafbc5f403bcd99dc4f6f8feaee519504c1e44d01301b4c8c79ee3d7f2def8b',
+    'df6180a7a7c73bfc0684404d43197a1c80f7ac1dd1d9fb9b94f26ea1fc008d97',
+    'e351e5e88314de7fd054039f8fb6a5338f6c0985b52a433c9eed2dd3d073c27a',
+    'e41d70dcd8c4c5a6a63f452bc875215463bcb447f15e859cbb7c9d413ced1490',
+    'e6d4e698f7c477696e6515ca747b7105b227164bf491dce06baba4d4db3f505b',
+    'ecc0857884b62556dd62613e0c70b8113f70fffbb2188e1d66827811100c3631',
+    'f1c46efade8f2bb321eb563badbbc55dcbfb19bd11ed77667d87c995f8282946',
+    'f436bc7e7b533a26007127c64478a6434ecda7be72237c962e8ddba8810e9239',
+    'f57864e8cd9a5d1525fd79c0bdd12bd64fa2eec5340e7308781c4b5454178408',
+    'fbc86030f229b7d983f569af403e6b7507b4fc822832ae30eadee904fab36a90',
+    'fc232640ca3792e3cc0b3d3273ff1b93da1e4c10b9456327438c9fef5e8434c0',
+    'fedc458e1babadadc72e267c170df9fd30836fd85bf5c0625426864f555f9a0d',
+    'ff51b473fdac0c46fd2e85436fb8c425e3700d9ddf4d908b1d6849db379a4650'
+  ];
+const INVITE_STORE_KEY = 'cz3d.invite.granted';
+function inviteGranted() {
+  try { return localStorage.getItem(INVITE_STORE_KEY) === '1'; } catch (e) { return false; }
+}
+function inviteRemember() {
+  try { localStorage.setItem(INVITE_STORE_KEY, '1'); } catch (e) { /* 隐私模式等无法写入时，本次仍可进入 */ }
+}
+/* SHA-256 纯 JS 后备：http 局域网地址等非安全上下文中 crypto.subtle 不可用 */
+function sha256Fallback(str) {
+  const K = [0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+    0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+    0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+    0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+    0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+    0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+    0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+    0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
+  const H = [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
+  const bytes = Array.from(new TextEncoder().encode(str));
+  const bitLen = bytes.length * 8;
+  bytes.push(0x80);
+  while (bytes.length % 64 !== 56) bytes.push(0);
+  for (let i = 7; i >= 0; i--) bytes.push(Math.floor(bitLen / Math.pow(2, 8 * i)) & 0xff);
+  const rotr = function (x, n) { return (x >>> n) | (x << (32 - n)); };
+  const W = new Array(64);
+  for (let off = 0; off < bytes.length; off += 64) {
+    for (let t = 0; t < 16; t++) W[t] = ((bytes[off + t * 4] << 24) | (bytes[off + t * 4 + 1] << 16) | (bytes[off + t * 4 + 2] << 8) | bytes[off + t * 4 + 3]) >>> 0;
+    for (let t = 16; t < 64; t++) {
+      const s0 = rotr(W[t - 15], 7) ^ rotr(W[t - 15], 18) ^ (W[t - 15] >>> 3);
+      const s1 = rotr(W[t - 2], 17) ^ rotr(W[t - 2], 19) ^ (W[t - 2] >>> 10);
+      W[t] = (W[t - 16] + s0 + W[t - 7] + s1) >>> 0;
+    }
+    let a = H[0], b = H[1], c = H[2], d = H[3], e = H[4], f = H[5], g = H[6], h = H[7];
+    for (let t = 0; t < 64; t++) {
+      const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+      const ch = (e & f) ^ (~e & g);
+      const t1 = (h + S1 + ch + K[t] + W[t]) >>> 0;
+      const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+      const mj = (a & b) ^ (a & c) ^ (b & c);
+      const t2 = (S0 + mj) >>> 0;
+      h = g; g = f; f = e; e = (d + t1) >>> 0; d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+    }
+    H[0] = (H[0] + a) >>> 0; H[1] = (H[1] + b) >>> 0; H[2] = (H[2] + c) >>> 0; H[3] = (H[3] + d) >>> 0;
+    H[4] = (H[4] + e) >>> 0; H[5] = (H[5] + f) >>> 0; H[6] = (H[6] + g) >>> 0; H[7] = (H[7] + h) >>> 0;
+  }
+  return H.map(function (x) { return ('00000000' + x.toString(16)).slice(-8); }).join('');
+}
+async function inviteSha256(str) {
+  if (window.crypto && crypto.subtle && typeof crypto.subtle.digest === 'function') {
+    try {
+      const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(str));
+      return Array.from(new Uint8Array(buf)).map(function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+    } catch (e) { /* 退回纯 JS 实现 */ }
+  }
+  return sha256Fallback(str);
+}
+async function inviteCheck(raw) {
+  const code = String(raw || '').trim().toUpperCase();
+  if (!code) return false;
+  const hex = await inviteSha256(code);
+  return INVITE_HASHES.indexOf(hex) >= 0;
+}
+
+const inviteGate = $('inviteGate'), inviteForm = $('inviteForm'), inviteInput = $('inviteInput');
+const inviteErr = $('inviteErr'), inviteOk = $('inviteOk');
+let invitePrevFocus = null;
+function inviteSetError(msg) {
+  inviteErr.textContent = msg || '';
+  inviteInput.classList.toggle('bad', !!msg);
+}
+function openInviteGate() {
+  inviteInput.value = '';
+  inviteSetError('');
+  invitePrevFocus = document.activeElement;
+  if (typeof inviteGate.showModal === 'function') inviteGate.showModal();
+  else inviteGate.setAttribute('open', '');
+  setTimeout(function () { inviteInput.focus(); }, 0);
+}
+function closeInviteGate() {
+  if (typeof inviteGate.close === 'function' && inviteGate.open) inviteGate.close();
+  else inviteGate.removeAttribute('open');
+  if (invitePrevFocus && invitePrevFocus.focus) invitePrevFocus.focus();
+}
+async function submitInvite() {
+  if (inviteOk.disabled) return;
+  inviteOk.disabled = true;
+  let ok = false;
+  try { ok = await inviteCheck(inviteInput.value); } catch (e) { ok = false; }
+  inviteOk.disabled = false;
+  if (!ok) {
+    inviteSetError(inviteInput.value.trim() ? '邀请码不正确，请重新输入' : '请输入邀请码');
+    inviteInput.focus();
+    inviteInput.select();
+    return;
+  }
+  inviteRemember();
+  closeInviteGate();
+  startNational();
+}
+inviteForm.addEventListener('submit', function (e) { e.preventDefault(); submitInvite(); });
+$('inviteCancel').addEventListener('click', closeInviteGate);
+inviteGate.addEventListener('cancel', function (e) { e.preventDefault(); closeInviteGate(); }); /* Esc 关闭，回到封面 */
+inviteInput.addEventListener('input', function () { if (inviteErr.textContent) inviteSetError(''); });
+
+$('btnIntroGuide').addEventListener('click', function () {
+  if (inviteGranted()) startNational();
+  else openInviteGate();
+});
 const introFilm = $('introFilm'), introPlayer = introFilm.querySelector('video');
 $('btnIntroFree').addEventListener('click', function () {
   introFilm.showModal();
