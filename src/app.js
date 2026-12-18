@@ -2480,7 +2480,44 @@ $('btnSituation').addEventListener('click', function () {
 
 const tlDate = $('tlDate');
 const geoNodes = [];
-const GEO_SHORT = ['于都', '湘江', '遵义', '赤水', '金沙江', '泸定桥', '懋功', '草地', '哈达铺', '吴起镇'];
+const GEO_SHORT = ['瑞金', '于都', '湘江', '遵义', '赤水', '金沙江', '泸定桥', '懋功', '草地', '哈达铺', '吴起镇'];
+/* 底部地理节点：按长征路线顺序排列。瑞金是路线第 1 站，但不是独立章节，
+   它与第 1 章（于都）同属「中央苏区突围」；其余节点与 CHAPTERS 一一对应。 */
+const GEO_NODE_NAMES = ['瑞金'].concat(CHAPTERS.map(function (c) { return c.node; }));
+function geoChapterIndex(gi) {
+  const name = GEO_NODE_NAMES[gi];
+  for (let i = 0; i < CHAPTERS.length; i++) if (CHAPTERS[i].node === name) return i;
+  return 0;   // 瑞金：归入第 1 章
+}
+function routeSeqOf(nd) {
+  return nd && nd.routes && nd.routes[0] ? nd.routes[0].seq : -1;
+}
+/* 当前站点对应的底部节点：取路线上不晚于该站的最后一个底部节点（瑞金→瑞金，于都/汝城/宜章→于都，湘江…） */
+function geoIndexForNode(nd) {
+  const seq = routeSeqOf(nd);
+  if (seq < 0) return -1;
+  let best = -1;
+  GEO_NODE_NAMES.forEach(function (name, i) {
+    const g = byName[name];
+    if (g && routeSeqOf(g) <= seq) best = i;
+  });
+  return best;
+}
+/* 底部节点高亮/完成态与当前站点同步，并把当前节点滚到可见区中央 */
+function syncGeoNodes(gi, scroll) {
+  if (gi < 0 || gi >= geoNodes.length) return;
+  geoNodes.forEach(function (b, j) {
+    b.classList.toggle('on', j === gi);
+    b.classList.toggle('seen', j < gi);
+  });
+  const on = geoNodes[gi];
+  if (scroll !== false && on && on.scrollIntoView) on.scrollIntoView({ block: 'nearest', inline: 'center' });
+  updateGeoFades();
+}
+function syncGeoToNode(nd) {
+  if (state.mode !== 'guided' && state.mode !== 'free') return;
+  syncGeoNodes(geoIndexForNode(nd));
+}
 
 function updateTime(t) {
   state.t = Math.max(T0, Math.min(T1, t));
@@ -2499,22 +2536,27 @@ function updateTime(t) {
 /* 沿长征路线顺序的地理位置节点：点击即聚焦该地并翻到对应章节 */
 (function buildGeoNodes() {
   const bar = $('geoBar');
-  CHAPTERS.forEach(function (ch, i) {
-    const nd = byName[ch.node];
+  GEO_NODE_NAMES.forEach(function (geoName, i) {
+    const ci = geoChapterIndex(i);
+    const ch = CHAPTERS[ci];
+    const isChapter = ch.node === geoName;
+    const nd = byName[geoName];
     const d = new Date(nd.dateT);
     const btn = document.createElement('button');
     btn.className = 'geo-node';
-    btn.title = '第' + (i + 1) + '章 · ' + ch.title + '（' + nd.name + '）';
+    btn.title = '第' + (ci + 1) + '章 · ' + ch.title + '（' + nd.name + '）';
     btn.innerHTML = '<span class="geo-dot"></span>' +
       '<span class="geo-name">' + esc(GEO_SHORT[i] || nd.name) + '</span>' +
       '<span class="geo-date">' + d.getUTCFullYear() + '.' + (d.getUTCMonth() + 1) + '</span>';
-    btn.setAttribute('aria-label', '地理节点 ' + (GEO_SHORT[i] || nd.name) + '，第' + (i + 1) + '章');
+    btn.setAttribute('aria-label', '地理节点 ' + (GEO_SHORT[i] || nd.name) + '，第' + (ci + 1) + '章');
+    btn.dataset.geo = geoName;
     btn.addEventListener('click', function () {
       if (state.mode === 'guided') {
-        enterChapter(i);
+        if (isChapter) enterChapter(ci);
+        else enterChapter(ci, geoName);   // 瑞金：进入第 1 章并定位到瑞金
       } else {
         /* 全国/自由探索：底部城市只放大地图并打开城市信息面板，不进入章节、不生成军事布防 */
-        const node = byName[ch.node];
+        const node = byName[geoName];
         if (!node) return;
         if (state.mode === 'intro') {
           intro.classList.add('hide');
@@ -2522,11 +2564,8 @@ function updateTime(t) {
         }
         updateTime(node.dateT + 43200000);
         selectNode(node, { forcePanel: true });
-        geoNodes.forEach(function (b, j) {
-          b.classList.toggle('on', j === i);
-          b.classList.toggle('seen', j < i);
-        });
-        state.pendingGuideIdx = i;
+        syncGeoNodes(i);
+        state.pendingGuideIdx = ci;
       }
       const on = bar.querySelector('.geo-node.on');
       if (on && on.scrollIntoView) on.scrollIntoView({ block: 'nearest', inline: 'center' });
@@ -3185,6 +3224,8 @@ function selectNode(nd, opts) {
   const dist = focusDistFor(zv ? zv.c[1] : nd.lat, zv ? zv.km : undefined);
   flyTo(viewCenterFor(fp, dist), dist, (zv && zv.elev) || opts.elev || 52, opts.dur || 1400);
   if (state.mode === 'guided' || nd.dateT > state.t) updateTime(nd.dateT + 43200000);
+  /* 选中/切换任一站（沿途上一站、下一站、点地图节点等）都同步底部导航节点 */
+  syncGeoToNode(nd);
 }
 /* 可视区居中：右侧城市面板、底部时间轴会遮住部分地图，把镜头目标向右/向下偏移，
    使所选城市落在"未被遮挡区域"的中心，敌我态势完整可见 */
@@ -3452,12 +3493,13 @@ function showGuideExitConfirm() {
   $('gExitNo').addEventListener('click', function () { box.remove(); });
 }
 
-function enterChapter(i) {
+function enterChapter(i, focusName) {
   i = Math.max(0, Math.min(CHAPTERS.length - 1, i));
   state.guideIdx = i;
   saveGuideProgress(i);
   const ch = CHAPTERS[i];
-  const nd = byName[ch.node];
+  /* focusName：底部非章节节点（瑞金）进入本章时定位到该站，其余与原逻辑一致 */
+  const nd = (focusName && byName[focusName]) ? byName[focusName] : byName[ch.node];
   updateTime(nd.dateT + 43200000);
   selectNode(nd, { elev: 50, dur: 1600 }); /* 切章即自动打开部署/视频面板 */
   ctActivate(ch.node);                     /* 加载该章真实三维地形（卫星影像 + 精细高程） */
@@ -3481,11 +3523,7 @@ function enterChapter(i) {
   $('gExit').addEventListener('click', showGuideExitConfirm);
   if (hasPrev) $('gPrev').addEventListener('click', function () { enterChapter(i - 1); });
   if (hasNext) $('gNext').addEventListener('click', function () { enterChapter(i + 1); });
-  geoNodes.forEach(function (b, j) {
-    b.classList.toggle('on', j === i);
-    b.classList.toggle('seen', j < i);
-  });
-  updateGeoFades();
+  syncGeoNodes(geoIndexForNode(nd));
 }
 
 function resumeOrStartGuide() {
